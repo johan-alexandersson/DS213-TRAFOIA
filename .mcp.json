@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ds213_factory": {
+      "command": ".venv/bin/python",
+      "args": ["DS213-TRAFOIA/host/mcp_factory.py"]
+    }
+  }
+}
+python3 DS213-TRAFOIA/host/ds213ctl.py ping     # -> PONG

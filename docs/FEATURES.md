@@ -1,0 +1,123 @@
+# Features & patches
+
+Everything below is **added on top of the Miniware OEM DS213 scope** — the device still works as a
+standalone scope on its own screen; these extend it and add live USB/LLM control. Screenshots are from
+a real DS213 driven over USB.
+
+| The browser GUI (everything in one place) |
+|---|
+| ![GUI](screenshots/gui.png) |
+
+---
+
+## 1. One-button AUTO SET (the headline feature)
+
+Press **Run-long** on the device, the **FW Auto** button in the GUI, `ds213ctl.py autoset`, or
+`scope_autoset` (MCP). It frames an unknown signal end-to-end:
+
+- **V/div** — picks the finest range that fills the screen **without clipping**. It tracks the
+  *calibrated* peak-to-peak (raw swing × per-range scale), so the DS213's **over-range collapse**
+  (a too-fine range folds to a near-full pixel swing but a tiny true voltage) can't fool it.
+- **Timebase** — drives the FPGA capture itself while blocking, measures the period, and steps the
+  time/div so ~2–4 cycles show. Verified tracking **100 Hz → 2 MHz** (2 mS → 100 nS/div).
+- **Vertical centre** — moves the trace so its midpoint sits at screen centre (no clipped peaks).
+- **Trigger** — arms a mid-trace rising edge on the strongest channel.
+
+Validated on the built-in generator: a 1 kHz sine lands on 0.5 V/div, 200 µS/div, centred — the same
+view whether you read the LCD or the GUI:
+
+| GUI canvas | True device LCD (read back over USB) |
+|---|---|
+| ![GUI sine](screenshots/gui.png) | ![LCD sine](screenshots/lcd.png) |
+
+> The OEM firmware had no working auto-set for unlicensed units. This one is licence-gate-free and adds
+> the timebase + over-range handling the original lacked.
+
+## 2. Protocol decode (UART / SPI / I2C)
+
+- **On device:** hold **Ch** → a modal logic analyser. It walks the deep FPGA sample buffer
+  (4096 samples, far beyond the 360-px trace), thresholds analog channels with hysteresis, is
+  **trigger-aligned** (arms on a start bit so a bursty line is caught mid-byte), and shows a rolling
+  green "shell" terminal or a colour-tagged hex grid.
+- **Over USB:** the same engine driven headlessly — `ds213ctl.py decode`, `scope_decode` (MCP), and a
+  **streaming decoder in the GUI** (protocol / baud / source selectors + a *stream* toggle that
+  accumulates packets). Single shots often land in an idle gap; streaming reads a live UART cleanly:
+
+```
+[17:24:01] 10375
+           32 35 33 37 35 0D 0A
+[17:24:01] 10433..10
+           31 30 34 33 33 0D 0A 31 30
+```
+
+UART defaults to 9600 8N1; AUTO baud, SPI (CLK/MOSI/MISO/CS) and I2C (START/STOP/ACK) are supported.
+
+## 3. Full remote control (the control channel)
+
+Command/response over a **reserved sector of the USB mass-storage disk** — no new USB descriptor, no
+driver, no enumeration risk. From `ds213ctl.py` / the `Scope` class:
+
+- `set`/`get` **any** menu item (named enums: `set OUT SQR`, `set TIM 1mS`, `set CPA AC10`).
+- `measure` — the scope's own Vpp/Vmax/Vmin/Vavg/Vrms + Frq/Cyc/Duty/TwH/TwL.
+- `capture` / `capall` — on-screen waveform samples (1 or all 4 tracks).
+- `ypos` / `trig` — vertical position and trigger level (side-array knobs the menu can't reach).
+- `autoset`, `zero`, `calibrate`, `reboot`.
+- `getdiff`/`setdiff` — per-range zero-offset calibration coefficients.
+- `screenshot` (reconstructed) and `devshot` (**true LCD GRAM read-back** → real device PNG).
+
+| Reconstructed view (`screenshot`) | True LCD GRAM (`devshot`) |
+|---|---|
+| ![reconstructed](screenshots/scope_reconstructed.png) | ![lcd](screenshots/lcd.png) |
+
+## 4. Browser GUI (`gui.py`, stdlib only)
+
+Open `http://127.0.0.1:8213`. Live at a glance:
+
+- **Live traces** + per-channel measurement cards + a per-frame data-integrity readout.
+- **Run / Pause** button to freeze and resume acquisition.
+- **Drag the trigger level** with the mouse, right on the trace (it pushes to the device live).
+- **Hidden channels respect the device** — set a channel's coupling to HIDE and it disappears from the
+  GUI too (it used to keep drawing stale buffer data).
+- **Generator, trigger, channel, meters** panels mirroring the device menu.
+- **Auto Set** (host-side) and **FW Auto** (on-device) buttons.
+- **Recorder → CSV**, **device PNG** and **true LCD** screenshot buttons, **decode** stream, **cal**,
+  **reboot** (with graceful rediscovery), zero.
+
+## 5. Recorded-waveform plotting (`plot_csv.py`)
+
+The GUI recorder exports a CSV of consecutive screen snapshots. `plot_csv.py` splits it back into frames
+and overlays them into one scope-sweep view (`--view screen`, default) that matches the LCD, or a
+wall-clock strip (`--view strip`). A recorded 1 kHz sine, plotted:
+
+![plot](screenshots/waveform_plot.png)
+
+## 6. MCP surface (21 tools)
+
+`mcp_factory.py` exposes the whole `Scope` class to an LLM: `ping`, `list_items`, `get`, `set`,
+`measure`, `autoscale`, `autoset`, `zero`, `calibrate`, `set_position`, `set_trigger`, `capture`,
+`capture_all`, `screenshot`, `device_screenshot`, `decode`, `decode_log`, `term_buffer`, `get_diff`,
+`set_diff`, `reboot`. A typical flow on an unknown signal: `scope_autoset("A")` → `scope_measure("A")`.
+
+## 7. Firmware quality-of-life (on top of OEM)
+
+- **Settings auto-persist** across reboot (OEM only saved on a manual key combo).
+- **Zero-offset auto-calibration re-enabled** — the factory `Correction()` was licence-gated so
+  unlicensed units couldn't calibrate; now reachable via **Run+Ch**, the `calibrate` command and MCP.
+- **10× probe** — `DC10`/`AC10` coupling scales the shown V/div and every measurement ×10 (display-only).
+- **Extended signal generator** — 8 waveforms: Sine/Tri/Saw/Square + 25 %/75 % pulse, **noise** and
+  **sweep** (the OEM had 4 and a fixed 50 % square).
+- **Anti-freeze fixes** — bounded the unbounded "FPGA buffer full" polls in SaveBuf/SaveCSV.
+- **PC-link toggle** + **APP_VER migration** that preserves calibration across updates.
+
+## Patches in this line (recent)
+
+| Fix | What it solved |
+|---|---|
+| AUTO over-range + step budget | AUTO picked 10 mV/10 V at random on a 3 Vpp input; high-freq stalled at 2 µS. Now calibrated-Vpp range pick + a step budget that reaches 100 nS. |
+| GUI reboot rediscovery | The reboot button hung the GUI ~280 s on a half-dead USB node. Now a grace window + clean reconnect (~14 s). |
+| Trigger-drag lag | Dragging the trigger lagged a step (a device read reverted it mid-drag). Now held during drag + pushed live. |
+| Hidden-channel draw | A HIDE-coupled channel kept showing on the GUI. Now gated to match the LCD. |
+| Decode single-shot | One capture usually hit an idle gap ("decodes nothing"). Added a streaming decoder. |
+| CSV plot artifacts | Naive plotting drew lines across inter-frame time gaps (sine → sawtooth). Now split by frame. |
+
+See the git history for the exact commits.

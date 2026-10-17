@@ -1,0 +1,41 @@
+DS213 two-fold-scope project — licensing
+
+This repository contains two kinds of code under different terms.
+
+1) Host-side tooling and project additions — MIT License
+   Applies to: everything under DS213-TRAFOIA/host/, the project source files
+   added on top of the OEM firmware (notably Program/APP/Control.c and
+   Program/APP/Decode.c), and the documentation in this repo.
+
+   MIT License
+
+   Copyright (c) 2026 theriseandfallofitall and DS213 two-fold-scope contributors
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+2) OEM firmware source — © e-Design Co., Ltd. / Miniware
+   The bulk of Program/ and Libraries/ derives from Miniware's DS213 OEM
+   application source and is the property of its original authors, redistributed
+   here for the purpose of building and extending the DS213 firmware. It remains
+   under its original terms; no additional rights are granted to it by this file.
+   Likewise the stock images and FPGA bitstream under factory-images/.
+
+This is an independent enthusiast project and is not affiliated with or endorsed
+by Miniware. Flashing custom firmware is at your own risk; it targets the DS213
+hardware exclusively.

@@ -1,0 +1,8 @@
+si SWD
+speed 1000
+device STM32F103VE
+connect
+halt
+mem32 0x08000000 4
+mem32 0xE0042000 1
+qc

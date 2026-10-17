@@ -1,0 +1,105 @@
+# Install & setup
+
+Everything below is Linux-first (tested there). macOS works for the host tools with minor path
+differences; Windows host tooling is partial (a Windows DFU writer exists in `recovery/`).
+
+## 0. What you need
+
+| For | Install |
+|---|---|
+| Running the GUI / CLI / tests | **Python 3.10+** (stdlib only — no pip) |
+| Screenshots (`screenshot`, `devshot`, `scope_screenshot`) | **Pillow** — `pip install pillow` |
+| Plotting recorded CSVs (`plot_csv.py`) | **matplotlib** — `pip install matplotlib` |
+| Building the firmware | **`arm-none-eabi-gcc`** (13.2.x verified) |
+| Flashing | the prebuilt **`dfuload`** in `recovery/dfuload/` (or `make` it there) |
+| Recovery only | a **J-Link / ST-Link** SWD probe |
+
+The DS213 shows up as a USB mass-storage disk (`0483:5720`, "MiniWare"/"8MB Disk"). The host tools talk
+to it through a reserved sector of that disk — **no special driver, no extra USB interface.**
+
+## 1. USB access without sudo (one time)
+
+```bash
+sudo cp DS213-TRAFOIA/host/99-ds213.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+This grants your user read/write on the scope's block device. Without it, run the host tools with `sudo`.
+
+## 2. Flash the firmware
+
+Use the release image (or `DS213-TRAFOIA/build.sh` to build your own):
+
+```bash
+# 1. Enter DFU: power the scope OFF, HOLD the Pause button, power ON (keep holding ~1 s).
+#    It enumerates as a small "DFU Disk", e.g. /dev/sdb  (check: lsblk -o NAME,SIZE,MODEL)
+recovery/dfuload/dfuload /dev/sdb cp release/DS213_scope.hex
+
+# 2. Power-cycle the scope (no buttons). It boots into the new firmware as an 8 MB disk.
+```
+
+Verify it's alive:
+```bash
+python3 DS213-TRAFOIA/host/ds213ctl.py ping     # -> PONG
+python3 DS213-TRAFOIA/host/selftest.py          # ~75 live checks, exit 0/1
+```
+
+> **Gotcha:** flashing/SWD shares the USB D+/D- lines. **Remove all J-Link/ST-Link leads before using
+> USB**, or enumeration fails with `error -71`.
+
+DFU never touches the bootloader at `0x08000000`, so a bad app flash is always recoverable — re-flash
+any app `.hex`, or do the full stock restore under `recovery/`.
+
+## 3. Run the browser GUI
+
+```bash
+python3 DS213-TRAFOIA/host/gui.py        # then open http://127.0.0.1:8213
+# options: --port 9000   --host 0.0.0.0   --dev /dev/sdb   --synthetic (no hardware)
+```
+Or the launcher: `release/run-gui.sh`.
+
+## 4. Use it from an LLM (MCP)
+
+`mcp_factory.py` is an MCP server exposing 21 `scope_*` tools. It needs the `mcp` Python package:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install "mcp[cli]" pillow
+```
+
+Register it with your MCP client. A ready config is in **`release/mcp.json`**:
+
+```json
+{
+  "mcpServers": {
+    "ds213": {
+      "command": "/ABSOLUTE/PATH/DS213_Oscilliscope/.venv/bin/python",
+      "args": ["/ABSOLUTE/PATH/DS213_Oscilliscope/DS213-TRAFOIA/host/mcp_factory.py"]
+    }
+  }
+}
+```
+Edit the two absolute paths. For **Claude Code**: `claude mcp add ds213 -- /ABS/.venv/bin/python /ABS/DS213-TRAFOIA/host/mcp_factory.py`.
+Tools: `scope_ping/list_items/get/set/measure/autoscale/autoset/zero/calibrate/set_position/set_trigger/
+capture/capture_all/screenshot/device_screenshot/decode/decode_log/term_buffer/get_diff/set_diff/reboot`.
+
+## 5. (Optional) Auto-launch the GUI when the scope is plugged in
+
+**Can the GUI "live on the scope" and start on connect?** Not literally — modern OSes disable USB
+autorun for security, and the DS213 is a mass-storage device that can't launch PC code. **But on Linux
+you can auto-start the GUI on plug-in** with a udev rule + a systemd user service that match the scope's
+USB ID. Install it:
+
+```bash
+DS213-TRAFOIA/host/install-autostart.sh        # installs the rule + user service
+```
+Now plugging in the scope launches `gui.py` on `http://127.0.0.1:8213`; unplugging stops it. Remove with
+`DS213-TRAFOIA/host/install-autostart.sh --uninstall`. (You can also copy the host scripts onto the
+scope's 8 MB FAT disk so they travel with the device — but they still need Python on the PC to run.)
+
+## Troubleshooting
+
+- **`scope disk not found`** → not plugged in / not flashed with this firmware / udev rule missing (try sudo).
+- **`error -71` / flaky enumeration** → J-Link leads attached. Remove them.
+- **GUI shows "rebooting…" forever** → give it ~15 s after a reboot; the device re-enumerates.
+- **`decode` returns nothing** → use the GUI's decode **stream** (single shots land in idle gaps), and
+  pick the right source line + baud.
+- **Measurements read wrong / clip** → the trace must be fully on-screen; press **Auto Set** first.

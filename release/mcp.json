@@ -1,0 +1,9 @@
+{
+  "_comment": "Drop-in MCP server config for the DS213 scope. Edit the two ABSOLUTE paths to match where you cloned the repo, then point your MCP client at this. Needs: python3 -m venv .venv && .venv/bin/pip install 'mcp[cli]' pillow",
+  "mcpServers": {
+    "ds213": {
+      "command": "/ABSOLUTE/PATH/TO/DS213_Oscilliscope/.venv/bin/python",
+      "args": ["/ABSOLUTE/PATH/TO/DS213_Oscilliscope/DS213-TRAFOIA/host/mcp_factory.py"]
+    }
+  }
+}

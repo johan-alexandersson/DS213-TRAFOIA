@@ -1,0 +1,11 @@
+si SWD
+speed 1000
+device STM32F103VE
+connect
+halt
+loadbin "C:\001_Dev\DS213_Oscilliscope\TOOLS\recovery\factory_ds213\STMU_213_018.bin" 0x08070000
+verifybin "C:\001_Dev\DS213_Oscilliscope\TOOLS\recovery\factory_ds213\STMU_213_018.bin" 0x08070000
+loadfile "C:\001_Dev\DS213_Oscilliscope\factory-images\DS213 APP 1.27 FPGA018\DS213AppV1.27.hex"
+r
+g
+qc

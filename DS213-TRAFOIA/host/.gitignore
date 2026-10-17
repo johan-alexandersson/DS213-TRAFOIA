@@ -1,0 +1,4 @@
+# Generated at runtime by the screenshot tool / demos -- not source.
+*.png
+__pycache__/
+*.pyc

@@ -1,0 +1,9 @@
+# DS213 host control + DFU access without sudo.
+# Both the MiniWare scope disk and the Minidso DFU disk enumerate as 0483:5720;
+# grant the plugdev group read/write so ds213ctl.py / dfuload need no sudo.
+#
+# Install:
+#   sudo cp host/99-ds213.rules /etc/udev/rules.d/99-ds213.rules
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+# (replug the device or power-cycle the scope afterwards)
+SUBSYSTEM=="block", SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5720", GROUP="plugdev", MODE="0660"

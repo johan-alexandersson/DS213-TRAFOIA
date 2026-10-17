@@ -1,0 +1,44 @@
+# Build Artifacts
+**/build/*.o
+**/build/*.d
+**/build/*.elf
+**/build/*.so
+**/build/*.bin
+
+# Logs and Debug
+*.log
+!APPS/uartmon/res/*.log
+
+# IDEs and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+__pycache__/
+
+# Python venv
+.venv/
+
+# Unwanted directories
+
+# Root Artifacts
+/shell.elf
+/firmware_asm.txt
+
+# Host CLI Releases
+TOOLS/host_cli/release/*.hex
+
+# Compiled host/recovery tools (rebuild from source: dfuload/build.sh, elfstrip/build.sh)
+recovery/dfuload/dfuload
+recovery/dfuload/fat12tool
+TOOLS/build/elfstrip/elfstrip
+
+# Local agent settings (personal, not shared)
+.claude/settings.local.json
+
+# OEM factory scope source: keep the compact zip archive; the extracted tree is
+# redundant with the self-contained working copy in DS213-TRAFOIA/.
+factory-images/DS213_PRGM_APP_V1_22/
+
+# Optional third-party recovery image: download directly from upstream (see its README).
+/recovery/factory_ds213/DS213_ECHO_v20.11.26.hex

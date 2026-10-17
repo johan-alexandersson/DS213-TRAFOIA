@@ -1,0 +1,10 @@
+// J-Link command script: program scope into the DS213 app slot.
+// Bootloader at 0x08000000 is NOT touched (loadfile only writes the hex's range,
+// which starts at 0x08008000). Run from the scope dir (flash.sh cd's there).
+// NOTE: DS213 SWD shares the USB D+/D- lines - the target must be in SWD-alive
+// mode (hold the 2 centre buttons at power-on) for the connection to take.
+halt
+loadfile build/DS213_GCC.hex
+r
+g
+qc
