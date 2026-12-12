@@ -27,8 +27,8 @@ control channel bolted on. The result is a **two-fold instrument**:
 - **Protocol decode** — on-device UART/SPI/I2C logic analyser, **and** headless/streaming decode over USB.
 - **Full remote control** — every menu item, generator, trigger, position, calibration, capture and
   measurement over a reserved USB-disk sector (no extra USB descriptor, no driver).
-- **Browser GUI** — live traces, measurements, generator, recorder→CSV, drag-the-trigger, true LCD
-  screenshot, run/pause.
+- **Browser GUI** — live traces with drag handles, measurement statistics, cursors, FFT, X-Y, decoder,
+  generator, CSV/PNG export and true LCD screenshot.
 - **MCP surface** — 21 tools so an LLM can see and drive the scope.
 - **Zero-offset auto-calibration** re-enabled, **settings auto-persist**, **10× probe**, **extended
   signal generator** (8 waveforms incl. noise/sweep), anti-freeze fixes.
@@ -60,8 +60,8 @@ recovery/dfuload/dfuload /dev/sdb cp release/DS213_scope.hex
   [INSTALL](docs/INSTALL.md) for its command line and caveats. It was not exercised during this preparation.
   The current GUI/CLI transport imports POSIX `fcntl` and uses Linux block-device interfaces;
   native Windows live control is **not supported by the current implementation**.
-- **macOS** — not validated; Linux device names, udev rules and block ioctls do not apply unchanged.
-  Do not assume the Linux flashing or live-control commands work on macOS.
+- **macOS** — flashing, CLI and browser GUI verified on macOS 27. Device names and permissions differ
+  from Linux; see [On macOS](docs/INSTALL.md#on-macos).
 
 Full steps incl. dependencies and the J-Link gotcha: **[docs/INSTALL.md](docs/INSTALL.md)**.
 

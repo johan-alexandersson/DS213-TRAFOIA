@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DS213 scope</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%233b82f6' stroke-width='2'%3E%3Cpath d='M1 9h3l3-7 4 14 3-7h3'/%3E%3C/svg%3E">
+<style>
+:root, [data-theme=dark] { color-scheme:dark;
+  --accent:#3b82f6; --panel:#161b22; --surface:#21262d; --border:#30363d; --success:#22c55e;
+  --danger:#ef4444; --amber:#f59e0b; --muted:#8b949e; --canvas:#0d1117; --fg:#f0f6fc;
+  --cha:#22d3ee; --chb:#facc15; --trk3:#e07bea; --trk4:#4ade80; --plot:#07090d; --grid:#465263;
+  --axis:#5a6678; --fft:#d946ef; --on-accent:#fff; --on-fill:#000; --on-danger:#fff; --on-ch:#000; --knob:#fff; }
+[data-theme=carbon] { color-scheme:dark;
+  --accent:#f4f4f5; --panel:#0e0e10; --surface:#1c1c20; --border:#2c2c32; --success:#4ade80;
+  --danger:#ff6b6b; --amber:#ffa23a; --muted:#a1a1aa; --canvas:#000; --fg:#f4f4f5;
+  --cha:#3fd8ff; --chb:#ffe14d; --trk3:#ff8ae0; --trk4:#5dff8f; --plot:#000; --grid:#46464f;
+  --axis:#62626c; --fft:#ff6ad5; --on-accent:#09090b; --on-fill:#000; --on-danger:#000; --on-ch:#000; --knob:#a1a1aa; }
+[data-theme=datasheet] { color-scheme:light;
+  --accent:#1f5fd0; --panel:#fff; --surface:#f4f6f9; --border:#d2d9e3; --success:#10703a;
+  --danger:#c11f2c; --amber:#aa4300; --muted:#525f73; --canvas:#eef1f5; --fg:#101828;
+  --cha:#006d86; --chb:#806000; --trk3:#8a2a96; --trk4:#1d7a2a; --plot:#fff; --grid:#b4bfce;
+  --axis:#8290a5; --fft:#a31ab0; --on-accent:#fff; --on-fill:#fff; --on-danger:#fff; --on-ch:#fff; --knob:#7a869a; }
+[data-theme=frontpanel] { color-scheme:light;
+  --accent:#0a5c66; --panel:#e6e9e2; --surface:#dce0d8; --border:#b3baac; --success:#276314;
+  --danger:#a31919; --amber:#843c00; --muted:#434d45; --canvas:#d3d7cf; --fg:#171d19;
+  --cha:#0b4f9c; --chb:#6e5000; --trk3:#85198c; --trk4:#2e6a10; --plot:#eef2e6; --grid:#a5af98;
+  --axis:#747f68; --fft:#85198c; --on-accent:#fff; --on-fill:#fff; --on-danger:#fff; --on-ch:#fff; --knob:#68736a; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; height:100dvh; display:flex; flex-direction:column; background:var(--canvas); color:var(--fg);
+  font:13px/1.45 "Geist",system-ui,-apple-system,"Segoe UI",sans-serif; }
+.mono, table, code { font-family:"Geist Mono",ui-monospace,Menlo,Consolas,monospace; font-variant-numeric:tabular-nums; }
+button, input, select { font:inherit; color:inherit; }
+button { cursor:pointer; background:none; border:0; padding:0; }
+button:disabled { cursor:not-allowed; opacity:.4; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+svg.i { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+.muted { color:var(--muted); } .small { font-size:11px; } .grow { margin-left:auto; }
+
+header { display:flex; align-items:center; gap:10px; padding:8px 16px; border-bottom:1px solid var(--border);
+  background:var(--panel); flex-wrap:wrap; }
+header .brand { display:flex; align-items:center; gap:7px; font-weight:600; font-size:14px; }
+header .brand svg { color:var(--accent); width:18px; height:18px; }
+main { flex:1; min-height:0; overflow:auto; padding:16px; }
+footer { display:flex; gap:16px; padding:4px 16px; border-top:1px solid var(--border); background:var(--panel);
+  color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; }
+#status { font-weight:500; } #status::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%;
+  background:currentColor; margin-right:6px; vertical-align:1px; }
+#status.live { color:var(--success); } #status.err { color:var(--danger); } #status.busy { color:var(--amber); }
+
+.seg { display:inline-flex; border:1px solid var(--border); border-radius:6px; background:var(--canvas); padding:2px; }
+.seg button { padding:2px 8px; border-radius:4px; font-size:11px; font-weight:500; color:var(--muted); white-space:nowrap; flex:1;
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+.seg button:hover:not(:disabled) { color:var(--fg); }
+.seg button[aria-checked=true] { background:var(--accent); color:var(--on-accent); }
+.seg.tabs button { padding:5px 12px; font-size:12px; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; border:1px solid var(--border); border-radius:6px;
+  background:var(--surface); padding:5px 11px; font-size:12px; font-weight:600; white-space:nowrap; min-height:29px; }
+.btn:hover:not(:disabled) { border-color:var(--muted); }
+.btn.on { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 15%,transparent); }
+.btn.accent { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.btn.run { width:100px; background:var(--success); border-color:var(--success); color:var(--on-fill); }
+.btn.run.stopped { background:var(--danger); border-color:var(--danger); color:var(--on-danger); }
+.badge { border:1px solid var(--border); border-radius:4px; padding:1px 8px; font-size:12px; font-weight:600; color:var(--muted); }
+.badge.ok { color:var(--success); border-color:color-mix(in srgb,var(--success) 40%,transparent); }
+.badge.warn { color:var(--amber); border-color:color-mix(in srgb,var(--amber) 40%,transparent); }
+.badge.bad { color:var(--danger); border-color:color-mix(in srgb,var(--danger) 40%,transparent); }
+select, input[type=text], input[type=number] { border:1px solid var(--border); border-radius:6px; background:var(--canvas);
+  padding:4px 8px; font-size:12px; }
+input[type=range] { width:100%; margin:0; accent-color:var(--c,var(--accent)); }
+
+.split { display:grid; gap:16px; grid-template-columns:minmax(0,1fr) 330px; align-items:start; }
+.col { display:grid; gap:12px; min-width:0; }
+aside { display:grid; gap:8px; grid-template-columns:minmax(0,1fr); }
+@media (min-width:901px) { aside { position:sticky; top:0; max-height:calc(100dvh - 110px); overflow-y:auto; scrollbar-width:thin; } }
+@media (max-width:900px) { .split { grid-template-columns:minmax(0,1fr); } main { padding:10px; } .wide { display:none; } }
+.panel { border:1px solid var(--border); border-radius:8px; background:var(--panel); padding:14px 16px; min-width:0; }
+.panel > h2 { margin:0 0 12px; font-size:14px; font-weight:600; display:flex; align-items:center; gap:8px; }
+.fold { border:1px solid var(--border); border-radius:8px; background:var(--panel); min-width:0; }
+.fold.open { border-color:color-mix(in srgb,var(--c,var(--border)) 33%,var(--border)); }
+.fold > .head { display:flex; align-items:center; gap:8px; padding:0 12px; min-height:41px; }
+.fold .ttl { flex:1; min-width:0; display:flex; align-items:center; gap:8px; padding:10px 0; font-size:14px; font-weight:600; text-align:left; }
+.fold .ttl svg { color:var(--muted); transition:transform .15s; } .fold.open .ttl svg { transform:rotate(90deg); }
+.fold .ttl b { font-weight:600; color:var(--c,inherit); white-space:nowrap; }
+.fold .sum { margin-left:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; font-weight:400; color:var(--muted); }
+.fold.open .sum, .fold:not(.open) > .body, .fold:not(.open) .tail { display:none; }
+.fold > .body { border-top:1px solid var(--border); padding:12px 16px; }
+.stack { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+.stack.off { opacity:.4; pointer-events:none; }
+.row { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:12px; min-height:24px; }
+.row > span:first-child { color:var(--muted); }
+.chsw { width:36px; height:20px; border-radius:4px; font-size:11px; font-weight:700; background:var(--border); color:var(--muted); }
+.chsw.on { background:var(--c); color:var(--on-ch); }
+.step { display:flex; align-items:center; border:1px solid var(--border); border-radius:6px; background:var(--canvas); }
+.step button { padding:5px 7px; color:var(--muted); display:flex; } .step button:hover:not(:disabled) { color:var(--fg); }
+.step span { min-width:72px; text-align:center; font-weight:600; color:var(--c,inherit); }
+.sld label { display:block; font-size:12px; } .sld .top { display:flex; justify-content:space-between; margin-bottom:4px; }
+.sld .top > :last-child { color:var(--c,inherit); }
+
+.bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.plot { position:relative; overflow:hidden; border:1px solid var(--border); border-radius:8px; background:var(--plot); }
+.plot canvas { display:block; width:100%; height:clamp(300px,58vh,680px); }
+.plot.short canvas { height:clamp(230px,40vh,460px); }
+.plot.xy canvas { width:auto; aspect-ratio:1; max-width:100%; margin:0 auto; }
+.plot .lab { position:absolute; left:0; right:0; padding:6px 12px; display:flex; gap:16px; font-size:11px; color:var(--muted);
+  pointer-events:none; }
+.plot .lab.t { top:0; justify-content:space-between; } .plot .lab.b { bottom:0; }
+.grab { position:absolute; width:44px; height:44px; touch-action:none; user-select:none; z-index:2; }
+.zoom { position:absolute; right:48px; bottom:26px; display:flex; gap:4px; z-index:3; }
+#toast { position:absolute; top:30px; left:50%; transform:translateX(-50%); z-index:4; border:1px solid var(--border); border-radius:5px;
+  background:var(--panel); color:var(--muted); padding:2px 10px; font-size:12px; pointer-events:none; max-width:90%; }
+table { border-collapse:collapse; font-size:12px; width:100%; }
+th { font-weight:400; color:var(--muted); text-align:right; padding:2px 8px; }
+td { text-align:right; padding:2px 8px; white-space:nowrap; } td:first-child, th:first-child { text-align:left; padding-left:0; }
+.curs { display:flex; flex-wrap:wrap; gap:4px 28px; border-top:1px solid var(--border); margin-top:8px; padding-top:8px; font-size:12px; color:var(--accent); }
+.curs span span { color:var(--fg); margin-left:6px; }
+
+[popover] { inset:auto; margin:0; border:1px solid var(--border); border-radius:6px; background:var(--panel); color:var(--fg);
+  padding:4px; width:260px; font-size:12px; box-shadow:0 8px 24px #0006; }
+.mi { display:flex; align-items:center; gap:10px; width:100%; padding:6px 8px; border-radius:4px; text-align:left; }
+.mi:hover:not(:disabled) { background:var(--surface); } .mi b { font-weight:600; display:block; }
+.mi small { color:var(--muted); font-size:11px; }
+.sep { border-top:1px solid var(--border); margin:4px 8px; } .mh { padding:6px 8px 2px; font-weight:600; }
+dialog { border:1px solid var(--border); border-radius:8px; background:var(--panel); color:var(--fg); padding:16px; max-width:min(700px,94vw); }
+dialog::backdrop { background:#0009; } dialog h2 { margin:0 0 12px; font-size:14px; }
+dialog .acts { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+#shotbox { width:640px; max-width:100%; aspect-ratio:5/3; display:flex; align-items:center; justify-content:center; background:#000; color:#aaa;
+  border:1px solid var(--border); border-radius:5px; text-align:center; padding:0; }
+#shotbox img { width:100%; image-rendering:pixelated; }
+
+.shapes { display:grid; grid-template-columns:repeat(auto-fill,minmax(112px,1fr)); gap:8px; }
+.shape { border:1px solid var(--border); border-radius:8px; background:var(--canvas); padding:10px 6px 8px; display:grid; justify-items:center; gap:2px; color:var(--muted); }
+.shape:hover { color:var(--fg); } .shape.on { border-color:var(--accent); color:var(--accent); background:color-mix(in srgb,var(--accent) 10%,transparent); }
+.shape svg { width:64px; height:28px; } .shape b { font-size:12px; font-weight:500; } .shape small { font-size:10px; color:var(--muted); }
+#freq { width:100%; border:0; background:none; text-align:center; font-weight:700; line-height:1.1; font-size:clamp(2.4rem,7vw,5rem); color:var(--success); outline-offset:6px; }
+.chips { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin-top:16px; }
+.chips button { border:1px solid var(--border); border-radius:6px; background:var(--canvas); padding:3px 10px; font-size:12px; color:var(--muted); }
+.chips button:hover:not(:disabled) { color:var(--fg); } .chips button.on { border-color:var(--accent); color:var(--fg); }
+.dtable { max-height:calc(100dvh - 250px); overflow:auto; } .dtable td, .dtable th { text-align:left; padding:3px 12px 3px 0; white-space:pre-wrap; vertical-align:top; }
+.dtable td:nth-child(2) { color:var(--success); word-break:break-all; } .dtable thead th { position:sticky; top:0; background:var(--panel); }
+p { margin:0; }
+</style></head>
+<body>
+<header>
+  <span class="brand"><svg class="i"><path d="M1 9h3l3-7 4 14 3-7h3"/></svg>DS213 Panel</span>
+  <div class="seg tabs" id="tabs" role="radiogroup" aria-label="View"></div>
+  <span class="grow"></span>
+  <span id="status" role="status">connecting…</span>
+  <span id="backend" class="muted small wide"></span>
+  <button class="btn" id="shot" title="Picture of the scope's own screen (about 7 s)"></button>
+  <button class="btn" id="more" popovertarget="m-more" title="More" aria-label="More">⋮</button>
+</header>
+<main>
+  <section id="v-scope" class="split">
+    <div class="col">
+      <div class="bar" id="tools"></div>
+      <div class="plot" id="plot">
+        <div class="lab t mono"><span id="lt"></span><span id="rt"></span></div>
+        <canvas id="scope"></canvas>
+        <div class="lab b mono" id="lb"></div>
+        <div id="grabs"></div>
+        <div class="zoom" id="zoom" hidden></div>
+        <span id="toast" hidden></span>
+      </div>
+      <div class="plot short" id="fftbox" hidden>
+        <div class="lab t mono"><span id="fl" style="color:var(--fft)"></span><span id="fr"></span></div>
+        <canvas id="fft" style="height:clamp(170px,26vh,300px)"></canvas>
+      </div>
+      <div class="panel" id="measbox"></div>
+    </div>
+    <aside id="side"></aside>
+  </section>
+  <section id="v-decode" class="split" hidden></section>
+  <section id="v-gen" class="split" hidden></section>
+</main>
+<footer class="mono"><span id="fps"></span><span id="integrity" title="Valid samples and value range of each trace"></span><span class="grow" id="batt"></span></footer>
+<div id="m-more" popover></div><div id="m-hist" popover></div><div id="m-exp" popover></div>
+<dialog id="d-meas"></dialog><dialog id="d-ask"></dialog><dialog id="d-shot"></dialog>
+
+<script>
+'use strict';
+// ---- helpers ---------------------------------------------------------------
+const $ = s => document.querySelector(s);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'c') e.style.setProperty('--c', v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat().filter(x => x != null));
+  return e;
+}
+const ICON = { play:'M4 2l9 5-9 5z', stop:'M3 3h8v8H3z', step:'M2 2l7 5-7 5zM12 2v10', auto:'M7 1v3M7 10v3M1 7h3M10 7h3M3 3l1.5 1.5M9.5 9.5L11 11M11 3L9.500 4.500M3 11l1.500-1.500',
+  left:'M9 2L4 7l5 5', right:'M5 2l5 5-5 5', down:'M3 5l4 4 4-4', cross:'M7 1v12M1 7h12', wave:'M1 7c2-6 4-6 6 0s4 6 6 0', save:'M7 1v8M3.500 6L7 9.500 10.500 6M1 12.500h12',
+  hist:'M7 4v3l2 2M2 7a5 5 0 1 0 2-4M2 1v3h3', cam:'M1 4h3l1-2h4l1 2h3v8H1zM7 6a2 2 0 1 0 .01 0', list:'M5 3h8M5 7h8M5 11h8M1 3h1M1 7h1M1 11h1', reset:'M2 7a5 5 0 1 0 2-4M2 1v3h3',
+  gen:'M1 11V4h4v7h4V4h4', dec:'M1 3h5M1 7h12M1 11h8M9 3h4', keys:'M1 3h12v8H1zM3.500 6h.1M7 6h.1M10.500 6h.1M4 9h6' };
+const icon = n => { const t = document.createElement('template'); t.innerHTML = `<svg class="i" viewBox="0 0 14 14"><path d="${ICON[n]}"/></svg>`; return t.content.firstChild; };
+async function getJSON(u) { const r = await fetch(u); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; }
+async function postJSON(u, b) {
+  const r = await fetch(u, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(b || {}) });
+  return r.json();
+}
+function download(name, data, type) {
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type }));
+  h('a', { href:url, download:name }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const PRE = [[1e6,'M'],[1e3,'k'],[1,''],[1e-3,'m'],[1e-6,'µ'],[1e-9,'n']];
+function fmt(v, unit, digits = 4) {
+  if (v == null || !isFinite(v)) return '—';
+  if (unit === '%') return v.toFixed(1) + ' %';
+  const a = Math.abs(v), [m, p] = a < 1e-12 ? [1, ''] : PRE.find(([m]) => a >= m * .99995) || PRE[5];
+  return `${+(v / m).toPrecision(digits)} ${p}${unit}`;
+}
+// '500mS', '0.1V', '20KHz', '-240mV', '49%' -> a number in base units; null for '----'
+function parseVal(s) {
+  const m = /^([+-]?[\d.]+)\s*([a-zA-Z%]*)$/.exec(s || ''); if (!m) return null;
+  return +m[1] * ({ n:1e-9, u:1e-6, m:1e-3, K:1e3, k:1e3, M:1e6 }[m[2].length > 1 ? m[2][0] : ''] || 1);
+}
+
+// ---- state -----------------------------------------------------------------
+const X = 360, Y = 200, DX = 30, DY = 25;          // samples, trace pixels, and both per division
+let NODATA = 255, META = null, MENU = {}, MEAS = {}, YPOS = { A:100, B:100 }, TRIG = { src:'A' };
+let LASTTRACKS = null, CONN = null, VAL = {}, NUM = {};
+const CH = ['A', 'B'], COL = { CHA:'cha', CHB:'chb', TRK3:'trk3', TRK4:'trk4' };
+const P = Object.assign({ theme:'system', tab:'scope', folds:['chA','chB','hor','trig'], cursors:'OFF', fft:false, fftSrc:'A', fftWin:'Hann',
+  xy:false, persist:0, rate:0, picks:['A:Frq','A:Vpp','A:Vrms','A:Duty','B:Frq','B:Vpp'], cur:{ a:.3, b:.7, ya:.3, yb:.55 } },
+  (() => { try { return JSON.parse(localStorage.ds213panel || '{}'); } catch { return {}; } })());
+const keep = () => { try { localStorage.ds213panel = JSON.stringify(P); } catch {} };
+const syncs = []; const sync = () => { for (const f of syncs) f(); drawSoon(); };
+const on = f => { syncs.push(f); return f; };
+const item = id => VAL[id]?.[MENU[id]] ?? '—';
+const shown = ch => MENU['CP' + ch] !== 0;
+const probe = ch => MENU['CP' + ch] >= 3 ? 10 : 1;
+const vdiv = ch => (NUM['RN' + ch]?.[MENU['RN' + ch]] ?? 1) * probe(ch);
+const tdiv = () => NUM.TIM?.[MENU.TIM] ?? 1e-3;
+const volts = (ch, px) => (px - YPOS[ch]) / DY * vdiv(ch);
+const trigPx = () => ((MENU.T_0 ?? 6) - (MENU.XNP ?? 0)) * DX;
+const stopped = () => MENU.RUN === 0;
+const chName = ch => 'CH ' + ch;
+
+// ---- writes: the newest value per control wins; polls never undo a fresh edit ---
+const touched = {}, flight = {}, queued = {};
+const fresh = (k, since) => (touched[k] || 0) < since;
+async function send(key, path, body, done) {
+  touched[key] = performance.now();
+  if (flight[key]) { queued[key] = [path, body, done]; return; }
+  flight[key] = true;
+  try {
+    const r = await postJSON(path, body);
+    touched[key] = performance.now();
+    if (r.error) say(r.error); else if (done && !queued[key]) done(r);
+  } catch (e) { say('The GUI server did not answer'); }
+  flight[key] = false;
+  const q = queued[key]; if (q) { delete queued[key]; send(key, ...q); }
+}
+function setItem(id, v) {
+  if (v == null || MENU[id] === v && id !== 'RUN' && id !== 'SYN') return;
+  MENU[id] = v;
+  if (id === 'OUT' && META.analog_out.includes(v) && MENU.FRQ > META.analog_frq_max) MENU.FRQ = META.analog_frq_max;
+  if (id === 'OUT') touched.FRQ = performance.now();
+  changed(); sync();
+  send(id, '/api/set', { item:id, value:v }, r => { if (r.value != null && r.value !== MENU[id]) { MENU[id] = r.value; sync(); } });
+}
+function setPos(ch, v) { YPOS[ch] = clamp(Math.round(v), 5, 195); changed(); sync(); send('Y' + ch, '/api/position', { ch, value:YPOS[ch] }); }
+function setLevel(v, src = TRIG.src) {
+  TRIG.src = src; MENU.V_T = clamp(Math.round(v), 5, 195); touched.V_T = performance.now(); sync();
+  send('trig', '/api/trigger', { ch:src, value:MENU.V_T }, () => { touched.V_T = performance.now(); });
+}
+const lastCoup = { A:2, B:2 };
+function toggleCh(ch) { const k = 'CP' + ch; if (MENU[k]) { lastCoup[ch] = MENU[k]; setItem(k, 0); } else setItem(k, lastCoup[ch]); }
+function setCoup(ch, ac, x10) { setItem('CP' + ch, 1 + (ac ? 1 : 0) + (x10 ? 2 : 0)); }
+function runStop() { zoom = null; setItem('RUN', stopped() ? 1 : 0); if (MENU.RUN && MENU.SYN === 2) setItem('SYN', 0); }
+function single() { zoom = null; setItem('SYN', 2); setItem('RUN', 1); say('Waiting for one trigger'); }
+const vstep = (ch, d) => setItem('RN' + ch, clamp((MENU['RN' + ch] ?? 0) + d, 0, 9));
+const tstep = d => setItem('TIM', clamp((MENU.TIM ?? 0) - d, 0, VAL.TIM.length - 1));   // list runs slow to fast
+
+// ---- widgets ---------------------------------------------------------------
+function seg(opts, get, set, label) {
+  const bs = opts.map(([v, t, title]) => h('button', { role:'radio', title, onclick:() => set(v) }, t));
+  on(() => { const g = get(); bs.forEach((b, i) => b.setAttribute('aria-checked', opts[i][0] === g)); });
+  return h('div', { class:'seg', role:'radiogroup', 'aria-label':label }, bs);
+}
+function pick(opts, get, set, label) {
+  const s = h('select', { class:'mono', 'aria-label':label, onchange:() => { set(opts[s.selectedIndex][0]); s.blur(); } }, opts.map(([, t]) => h('option', {}, t)));
+  on(() => { if (document.activeElement !== s) s.selectedIndex = opts.findIndex(([v]) => v === get()); });
+  return s;
+}
+const row = (label, ...w) => h('div', { class:'row' }, h('span', {}, label), ...w);
+function stepper(label, text, step, atLo, atHi, c) {
+  const t = h('span', { class:'mono' }), a = h('button', { 'aria-label':label + ' down', onclick:() => step(-1) }, icon('left')),
+    b = h('button', { 'aria-label':label + ' up', onclick:() => step(1) }, icon('right'));
+  on(() => { t.textContent = text(); a.disabled = atLo(); b.disabled = atHi(); });
+  return h('div', { class:'row', c }, h('span', {}, label), h('div', { class:'step' }, a, t, b));
+}
+function slider(label, min, max, get, set, show, reset, c, title) {
+  const v = h('span', { class:'mono' }), r = h('input', { type:'range', min, max, step:1, oninput:() => set(+r.value), ondblclick:() => reset != null && set(reset) });
+  on(() => { r.value = get(); v.textContent = show(); });
+  return h('div', { class:'sld', c, title }, h('label', {}, h('div', { class:'top' }, h('span', { class:'muted' }, label), v), r));
+}
+function fold(id, title, sum, body, o = {}) {
+  const s = h('span', { class:'sum mono' }), b = h('button', { class:'ttl', onclick:() => {
+    P.folds = P.folds.includes(id) ? P.folds.filter(x => x !== id) : [...P.folds, id]; keep(); show(); } }, icon('right'), h('b', {}, title), s);
+  const f = h('section', { class:'fold', c:o.c }, h('div', { class:'head' }, o.lead, b, o.tail && h('span', { class:'tail' }, o.tail)), h('div', { class:'body' }, body));
+  const show = on(() => { const open = P.folds.includes(id); f.classList.toggle('open', open); b.setAttribute('aria-expanded', open); s.textContent = sum(); });
+  return f;
+}
+const btn = (ic, text, onclick, title, cls = '') => h('button', { class:'btn ' + cls, onclick, title }, ic && icon(ic), text);
+const mi = (title, hint, act, off) => h('button', { class:'mi', disabled:off, onclick:e => { e.currentTarget.closest('[popover]').hidePopover(); act(); } },
+  h('span', {}, h('b', {}, title), hint && h('small', {}, hint)));
+function place(btnEl, pop) {
+  pop.addEventListener('toggle', e => { if (e.newState !== 'open') return;
+    const r = btnEl.getBoundingClientRect(); pop.style.top = r.bottom + 4 + 'px'; pop.style.left = clamp(r.right - pop.offsetWidth, 8, innerWidth) + 'px'; });
+}
+let toastT;
+function say(m, ms = 3000) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); if (ms) toastT = setTimeout(() => { t.hidden = true; }, ms);
+  if (P.tab !== 'scope') setStatus(m, 'busy'); }
+function setStatus(t, cls) { const s = $('#status'); s.textContent = t; s.className = cls || ''; }
+function ask(title, text, yes, act) {
+  const d = $('#d-ask');
+  d.replaceChildren(h('h2', {}, title), h('p', {}, text), h('div', { class:'acts' }, btn(null, 'Cancel', () => d.close()), btn(null, yes, () => { d.close(); act(); }, null, 'accent')));
+  d.showModal();
+}
+
+// ---- scope: toolbar and sidebar ----------------------------------------------
+async function action(path, busy, body) {
+  say(busy, 0); pausePoll = true;
+  try {
+    const r = await postJSON(path, body); changed();
+    const bad = r.ok === false || r.error;
+    say(bad ? (r.msg || r.error) : r.ch && r.frq !== undefined ? `${chName(r.ch)}: ${r.range}/div${r.tim ? ', ' + r.tim + '/div' : ''}${r.frq ? ', ' + fmt(r.frq, 'Hz') : ''}`
+      : r.range ? `${r.range}/div` : path === '/api/calibrate' ? 'Calibration finished' : 'Done', 4000);
+    for (const k in touched) delete touched[k];
+    await readMenu(); return r;
+  } catch (e) { say('The GUI server did not answer'); }
+  finally { pausePoll = false; }
+}
+const KEYS = 'Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · A/B (or 1/2) pick the channel for ↑/↓ · Esc end the zoom';
+function buildTools() {
+  const run = btn('play', '', runStop, 'Run / Stop (Space)', 'run'), badge = h('span', { class:'badge mono' }),
+    one = btn('step', 'Single', single, 'Single (S)');
+  on(() => {
+    run.replaceChildren(icon(stopped() ? 'stop' : 'play'), stopped() ? 'Stopped' : 'Running'); run.classList.toggle('stopped', stopped());
+    one.classList.toggle('on', MENU.SYN === 2);
+    const [t, c] = stopped() ? ['STOP', 'bad'] : MENU.SYN === 2 ? ['WAIT', 'warn'] : MENU.SYN === 0 ? ['AUTO', 'warn'] : ['RUN', 'ok'];
+    badge.textContent = t; badge.className = 'badge mono ' + c;
+  });
+  const fft = btn('wave', 'FFT', () => { P.fft = !P.fft; keep(); sync(); });
+  const hist = btn('hist', 'History', null, 'Persistence and reference waveforms'), exp = btn('save', 'Export', null, 'Save the waveform or the plot');
+  hist.setAttribute('popovertarget', 'm-hist'); exp.setAttribute('popovertarget', 'm-exp');
+  const cur = seg([['OFF','Off'],['T','Time'],['V','Level'],['TV','Both']], () => P.cursors, v => { P.cursors = v; keep(); sync(); }, 'Cursors');
+  const yt = h('span', { class:'bar' }, h('span', { class:'bar', style:'gap:6px', title:'Cursors' }, h('span', { class:'muted' }, icon('cross')), cur), fft, hist);
+  on(() => { fft.classList.toggle('on', P.fft); yt.hidden = P.xy; hist.classList.toggle('on', !!(P.persist || REFS.A || REFS.B)); });
+  $('#tools').append(run, one, btn('auto', 'Auto', () => action('/api/autoset', 'Auto setup… (traces paused)', { src:TRIG.src }), 'Auto setup: range, position, timebase and trigger'), badge,
+    h('span', { class:'grow' }), seg([[false,'Y-T'],[true,'X-Y','CH B against CH A']], () => P.xy, v => { P.xy = v; keep(); sync(); }, 'Display'), yt,
+    h('span', { class:'muted wide', title:KEYS, role:'img', 'aria-label':KEYS }, icon('keys')), exp);
+  $('#m-hist').append(h('div', { class:'mh' }, 'Persistence'),
+    h('div', { style:'padding:4px 8px 8px' }, seg([[0,'Off'],[1,'1 s'],[5,'5 s'],[Infinity,'∞']].map(([v, t]) => [v === Infinity ? -1 : v, t]), () => P.persist, v => { P.persist = v; keep(); changed(); sync(); }, 'Persistence')),
+    h('div', { class:'sep' }), h('div', { class:'mh' }, 'References'),
+    ...CH.map(c => mi(`Freeze ${chName(c)} as R${c}`, 'The trace on screen, shown dashed', () => freeze(c))),
+    ...CH.map(c => mi(`Clear R${c}`, null, () => { REFS[c] = null; sync(); })));
+  $('#m-exp').append(mi('CSV', 'The traces on screen, in volts', saveCsv), mi('PNG', 'Plot image, as shown', savePng));
+  place(hist, $('#m-hist')); place(exp, $('#m-exp'));
+  $('#zoom').append(btn(null, '−', () => zoomBy(2, .5), 'Zoom out (wheel)'), btn(null, '+', () => zoomBy(.5, .5), 'Zoom in (wheel over the plot)'), btn(null, 'Reset', () => { zoom = null; sync(); }, 'The whole screen (Esc)'));
+}
+function buildSide() {
+  const side = $('#side');
+  for (const ch of CH) {
+    const c = `var(--ch${ch.toLowerCase()})`, sw = h('button', { class:'chsw mono', onclick:() => toggleCh(ch), 'aria-label':`Switch ${chName(ch)}` });
+    const body = h('div', { class:'stack' },
+      stepper('Volts/div', () => fmt(vdiv(ch), 'V'), d => vstep(ch, d), () => MENU['RN' + ch] <= 0, () => MENU['RN' + ch] >= 9, c),
+      slider('Position', 5, 195, () => YPOS[ch], v => setPos(ch, v), () => ((YPOS[ch] - 100) / DY).toFixed(2) + ' div', 100, c, 'Double-click to centre'),
+      row('Probe', pick([[false,'×1'],[true,'×10']], () => probe(ch) === 10, x => setCoup(ch, MENU['CP' + ch] % 2 === 0, x), chName(ch) + ' probe')),
+      btn('auto', 'Autoscale ' + chName(ch), () => action('/api/autoscale', `Autoscaling ${chName(ch)}…`, { ch, coupling:item('CP' + ch) }), 'Finest range that shows the whole signal'));
+    on(() => { sw.classList.toggle('on', shown(ch)); sw.textContent = shown(ch) ? 'ON' : 'OFF'; sw.setAttribute('aria-pressed', shown(ch)); body.classList.toggle('off', !shown(ch)); });
+    side.append(fold('ch' + ch, chName(ch), () => shown(ch) ? `${fmt(vdiv(ch), 'V')}/div · ${MENU['CP' + ch] % 2 ? 'DC' : 'AC'} · ×${probe(ch)}` : 'off', body,
+      { c, lead:sw, tail:seg([[false,'DC'],[true,'AC']], () => shown(ch) ? MENU['CP' + ch] % 2 === 0 : null, ac => setCoup(ch, ac, probe(ch) === 10), chName(ch) + ' coupling') }));
+  }
+  side.append(fold('hor', 'Horizontal', () => fmt(tdiv(), 's') + '/div', h('div', { class:'stack' },
+    stepper('Time/div', () => fmt(tdiv(), 's'), tstep, () => MENU.TIM >= VAL.TIM.length - 1, () => MENU.TIM <= 0),
+    slider('Trigger position', 1, 12, () => MENU.T_0, v => setItem('T_0', v), () => `${MENU.T_0} div`, 6, null, 'Time before the trigger, in divisions. Double-click for the middle.'),
+    slider('View offset', 0, 123, () => MENU.XNP, v => setItem('XNP', v), () => fmt(MENU.XNP * tdiv(), 's'), 0, null, 'Moves the view along the captured record. Double-click for the start.'))));
+  const types = [['edge','Edge'],[2,'Level below'],[3,'Level above'],[4,'Low pulse shorter'],[5,'Low pulse longer'],[6,'High pulse shorter'],[7,'High pulse longer']];
+  const slope = row('Slope', seg([[1,'↑ Rising'],[0,'↓ Falling']], () => MENU.TRG, v => setItem('TRG', v), 'Slope')),
+    hint = h('p', { class:'small muted' }, 'The time limit is the distance between the T1 and T2 cursors on the scope.');
+  on(() => { slope.hidden = MENU.TRG > 1; hint.hidden = MENU.TRG < 4; });
+  const lvl = slider('Level', 5, 195, () => MENU.V_T, v => setLevel(v), () => fmt(volts(TRIG.src, MENU.V_T), 'V', 3), 100, null, 'Also drag the T marker on the plot. Level and source set on the scope itself are not reported back.');
+  on(() => lvl.style.setProperty('--c', `var(--ch${TRIG.src.toLowerCase()})`));
+  side.append(fold('trig', 'Trigger', () => trigText() + ' · ' + ['Auto','Normal','Single','Slow'][MENU.SYN], h('div', { class:'stack' },
+    row('Type', pick(types, () => MENU.TRG < 2 ? 'edge' : MENU.TRG, v => setItem('TRG', v === 'edge' ? 1 : v), 'Trigger type')), slope,
+    row('Sweep', seg([[0,'Auto'],[1,'Normal'],[2,'Single'],[3,'Slow']], () => MENU.SYN, v => setItem('SYN', v), 'Sweep')), lvl, hint),
+    { tail:seg([['A','CH A'],['B','CH B']], () => TRIG.src, src => setLevel(MENU.V_T, src), 'Trigger source') }));
+  const names = { OFF:'Off', CHC:'CH C (digital)', CHD:'CH D (digital)', 'C&D':'C AND D', 'C|D':'C OR D', INVA:'Inverted A', INVB:'Inverted B' };
+  const opts = id => VAL[id].map((v, i) => [i, names[v] || v.replace('-', ' − ').replace('+', ' + ').replace('_', ' ')]);
+  side.append(fold('math', 'Math and digital', () => [item('T3S'), item('T4S')].filter(x => x !== 'OFF').join(' · ') || 'off', h('div', { class:'stack' },
+    row('Track 3', pick(opts('T3S'), () => MENU.T3S, v => setItem('T3S', v), 'Track 3')), row('Track 4', pick(opts('T4S'), () => MENU.T4S, v => setItem('T4S', v), 'Track 4')),
+    h('p', { class:'small muted' }, 'Computed by the scope and drawn at its own scale.'))));
+  side.append(fold('lcd', 'Readouts on the scope', () => [item('VM1'), item('VM2'), item('TM1'), item('TM2')].join(' · '), h('div', { class:'stack' },
+    ...[['VM1','Voltage 1'],['VM2','Voltage 2'],['TM1','Time 1'],['TM2','Time 2']].map(([id, t]) => row(t, pick(VAL[id].map((v, i) => [i, v]), () => MENU[id], v => setItem(id, v), t))))));
+  side.append(fold('rec', 'Recorder', () => REC.recording ? `recording · ${REC.frames}` : REC.frames ? `${REC.frames} frames` : 'idle', recorder()));
+  side.append(fold('acq', 'Display', () => P.rate ? 'limited refresh' : 'fastest refresh', h('div', { class:'stack' },
+    row('Refresh', seg([[0,'Fastest'],[200,'5/s'],[1000,'1/s']], () => P.rate, v => { P.rate = v; keep(); sync(); }, 'Refresh')),
+    row('FFT source', seg([['A','CH A'],['B','CH B']], () => P.fftSrc, v => { P.fftSrc = v; keep(); sync(); }, 'FFT source')),
+    row('FFT window', pick(['Hann','Blackman','Flat top','Rectangle'].map(x => [x, x]), () => P.fftWin, v => { P.fftWin = v; keep(); sync(); }, 'FFT window')))));
+}
+const trigText = () => `${['↓','↑','<','>','low <','low >','high <','high >'][MENU.TRG] ?? ''} ${chName(TRIG.src)} ${fmt(volts(TRIG.src, MENU.V_T), 'V', 3)}`;
+
+// ---- recorder (server side) ---------------------------------------------------
+let REC = {}, recT;
+function recorder() {
+  let mode = 'manual';
+  const sec = h('input', { type:'number', min:1, max:3600, value:10, class:'mono', style:'width:80px' }), info = h('p', { class:'small muted' });
+  const poll = async () => { clearTimeout(recT); try { REC = await getJSON('/api/record/status'); } catch {} sync(); if (REC.recording) recT = setTimeout(poll, 500); };
+  const go = btn(null, '● Record', async () => { REC = await postJSON('/api/record/start', { mode, seconds:+sec.value || 10 }); poll(); }),
+    stop = btn('stop', 'Stop', async () => { await postJSON('/api/record/stop'); poll(); }),
+    save = btn('save', 'CSV', () => h('a', { href:'/api/record/csv', download:'ds213_waveform.csv' }).click(), 'Every recorded frame: time, CH A and CH B in volts');
+  const secs = row('Seconds', sec);
+  on(() => { go.disabled = !!REC.recording; stop.disabled = !REC.recording; save.disabled = !REC.frames; secs.hidden = mode !== 'duration';
+    info.textContent = REC.recording ? `Recording: ${REC.frames} frames, ${REC.elapsed} s` : REC.frames ? `${REC.frames} frames recorded` : 'Records consecutive screens. The signal between screens is not captured.'; });
+  poll();
+  return h('div', { class:'stack' }, row('Mode', seg([['manual','Until stopped'],['duration','Timed'],['single','One frame']], () => mode, v => { mode = v; sync(); }, 'Recorder mode')), secs, h('div', { class:'bar' }, go, stop, save), info);
+}
+
+// ---- measurements --------------------------------------------------------------
+const KIND = { Frq:['Freq','Hz'], Cyc:['Period','s'], Vpp:['Vpp','V'], Vmax:['Vmax','V'], Vmin:['Vmin','V'], Vavg:['Mean','V'], Vrms:['Vrms','V'], Duty:['Duty','%'], TwH:['+Width','s'], TwL:['−Width','s'] };
+let STATS = {}, mrows = [];
+const measVal = (ch, k) => parseVal(MEAS[ch]?.[k]);
+function addStats() {
+  for (const c of CH) for (const k in KIND) { const v = measVal(c, k); if (v == null) continue;
+    const s = STATS[c + ':' + k] ||= { n:0, mean:0, m2:0, min:v, max:v }, d = v - s.mean;
+    s.n++; s.mean += d / s.n; s.m2 += d * (v - s.mean); s.min = Math.min(s.min, v); s.max = Math.max(s.max, v); }
+}
+function buildMeas() {
+  const tb = h('tbody'), curs = h('div', { class:'curs mono' }), none = h('p', { class:'muted' });
+  const table = h('table', {}, h('thead', {}, h('tr', {}, h('th'), ...['Current','Min','Max','Mean','σ','n'].map(t => h('th', {}, t)))), tb);
+  $('#measbox').append(h('div', { style:'display:flex;gap:8px;align-items:flex-start' }, h('div', { style:'flex:1;min-width:0;overflow-x:auto' }, table, none),
+    btn('list', 'Measure', measPicker, 'Choose the readouts shown here'), btn('reset', 'Reset', () => { STATS = {}; sync(); }, 'Restart min, max, mean, σ and n (a setting change does it too)')), curs);
+  on(() => {
+    const picks = P.picks.filter(p => shown(p[0]));
+    if (mrows.map(r => r.p).join() !== picks.join()) {
+      mrows = picks.map(p => { const [c, k] = p.split(':'), td = Array.from({ length:6 }, () => h('td'));
+        return { p, c, k, td, tr:h('tr', {}, h('td', {}, h('b', { style:`color:var(--ch${c.toLowerCase()})` }, chName(c)), ' ', h('span', { class:'muted' }, KIND[k][0])), td) }; });
+      tb.replaceChildren(...mrows.map(r => r.tr));
+    }
+    for (const r of mrows) { const u = KIND[r.k][1], s = STATS[r.p];
+      [fmt(measVal(r.c, r.k), u), ...(s ? [fmt(s.min, u), fmt(s.max, u), fmt(s.mean, u), fmt(Math.sqrt(s.m2 / s.n), u, 3), s.n] : ['—','—','—','—','—'])].forEach((t, i) => { r.td[i].textContent = t; }); }
+    table.hidden = !picks.length; none.hidden = !!picks.length; none.textContent = 'No readout chosen for a channel that is on: pick some with Measure.';
+    const cells = P.xy ? [] : cursorCells(); curs.hidden = !cells.length;
+    curs.replaceChildren(h('b', { title:'Drag the lines on the plot' }, 'CUR'), ...cells.map(([l, v]) => h('span', {}, l, h('span', {}, v))));
+  });
+}
+function cursorCells() {
+  const c = P.cur, out = [], [z0, z1] = view(), span = (z1 - z0) * X / DX * tdiv();
+  if (/T/.test(P.cursors)) { const dt = Math.abs(c.b - c.a) * span; out.push(['ΔT', fmt(dt, 's')], ['1/ΔT', fmt(dt ? 1 / dt : NaN, 'Hz')]); }
+  if (/V/.test(P.cursors)) for (const ch of CH) if (shown(ch)) out.push([`ΔV ${chName(ch)}`, fmt(Math.abs(c.yb - c.ya) * 8 * vdiv(ch), 'V')]);
+  return out;
+}
+function measPicker() {
+  const d = $('#d-meas'), boxes = [];
+  const upd = () => boxes.forEach(([b, p, t]) => { b.checked = P.picks.includes(p); b.disabled = !b.checked && P.picks.length >= 8; t.textContent = fmt(measVal(...p.split(':')), KIND[p.split(':')[1]][1]); });
+  const order = CH.flatMap(c => Object.keys(KIND).map(k => c + ':' + k));
+  d.replaceChildren(h('h2', {}, 'Measurements ', h('span', { class:'muted', style:'font-weight:400' }, '· up to 8')),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th'), ...CH.map(c => h('th', { style:`text-align:left;color:var(--ch${c.toLowerCase()})` }, chName(c))))),
+      h('tbody', {}, Object.keys(KIND).map(k => h('tr', {}, h('td', { class:'muted' }, KIND[k][0]), ...CH.map(c => { const p = c + ':' + k, t = h('span', { style:'display:inline-block;min-width:11ch' }),
+        b = h('input', { type:'checkbox', onchange:() => { P.picks = order.filter(x => x === p ? b.checked : P.picks.includes(x)); keep(); upd(); sync(); } });
+        boxes.push([b, p, t]); return h('td', { style:'text-align:left' }, h('label', {}, b, ' ', t)); }))))),
+    h('div', { class:'acts' }, btn(null, 'Close', () => d.close(), null, 'accent')));
+  upd(); d.showModal(); const t = setInterval(() => d.open ? upd() : clearInterval(t), 500);
+}
+
+// ---- drawing -------------------------------------------------------------------
+let C = {}, zoom = null, dirty = false, heat = null;
+const REFS = { A:null, B:null };
+const view = () => zoom && stopped() ? zoom : [0, 1];
+function readColors() { const s = getComputedStyle(document.documentElement); for (const k of ['accent','muted','amber','plot','grid','axis','fft','on-ch','cha','chb','trk3','trk4','fg']) C[k] = s.getPropertyValue('--' + k).trim(); }
+function setTheme() { document.documentElement.dataset.theme = P.theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'datasheet' : 'dark') : P.theme; readColors(); changed(); sync(); }
+function drawSoon() { if (!dirty) { dirty = true; requestAnimationFrame(() => { dirty = false; if (META && P.tab === 'scope') { draw(); if (P.fft && !P.xy) drawFft(); } }); } }
+function fit(c) {
+  const r = devicePixelRatio || 1, W = Math.round(c.clientWidth * r), H = Math.round(c.clientHeight * r);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H); return [g, W / r, H / r, r];
+}
+const line = (g, x1, y1, x2, y2) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
+function grid(g, W, H, nx, ny, [z0, z1] = [0, 1]) {
+  g.strokeStyle = C.grid; g.lineWidth = 1; g.setLineDash([2, 3]); g.beginPath();
+  const gx = i => (i / nx - z0) / (z1 - z0) * W;
+  for (let i = 1; i < nx; i++) { const x = gx(i); g.moveTo(x, 0); g.lineTo(x, H); }
+  for (let i = 1; i < ny; i++) { g.moveTo(0, i * H / ny); g.lineTo(W, i * H / ny); }
+  g.stroke(); g.setLineDash([]);
+  g.strokeStyle = C.axis; g.beginPath(); const m = gx(nx / 2);
+  g.moveTo(m, 0); g.lineTo(m, H); g.moveTo(0, H / 2); g.lineTo(W, H / 2);
+  for (let i = 0; i <= nx * 5; i++) { const x = gx(i / 5); g.moveTo(x, H / 2 - 3); g.lineTo(x, H / 2 + 3); }
+  for (let i = 0; i <= ny * 5; i++) { const y = i * H / ny / 5; g.moveTo(m - 3, y); g.lineTo(m + 3, y); }
+  g.stroke();
+}
+function path(g, s, fx, fy) {
+  g.beginPath(); let pen = false;
+  for (let i = 0; i < s.length; i++) { const v = s[i]; if (v == null || v === NODATA || v > Y) { pen = false; continue; }
+    if (pen) g.lineTo(fx(i), fy(v)); else { g.moveTo(fx(i), fy(v)); pen = true; } }
+  g.stroke();
+}
+function tag(g, x, y, color, text, right) {
+  const w = 16, t = 7, x0 = right ? x - w : x; g.fillStyle = color; g.beginPath();
+  if (right) { g.moveTo(x0 + w, y - t); g.lineTo(x0 + 5, y - t); g.lineTo(x0, y); g.lineTo(x0 + 5, y + t); g.lineTo(x0 + w, y + t); }
+  else { g.moveTo(x0, y - t); g.lineTo(x0 + w - 5, y - t); g.lineTo(x0 + w, y); g.lineTo(x0 + w - 5, y + t); g.lineTo(x0, y + t); }
+  g.fill(); g.fillStyle = C['on-ch']; g.font = 'bold 10px ui-monospace,Menlo,monospace'; g.fillText(text, x0 + (right ? 7 : 3), y + 3.5);
+}
+const traceOn = n => n === 'CHA' ? shown('A') : n === 'CHB' ? shown('B') : true;
+function draw() {
+  const [g, W, H, r] = fit($('#scope')), t = LASTTRACKS || {}, any = Object.entries(t).some(([n, s]) => s?.length && traceOn(n));
+  g.lineJoin = 'round';
+  const fy = v => (Y - v) / Y * H;
+  if (P.xy) {
+    grid(g, W, H, 8, 8); const a = t.CHA || [], b = t.CHB || [];
+    g.strokeStyle = C.accent; g.lineWidth = 1.3; g.beginPath(); let pen = false;
+    for (let i = 0; i < Math.min(a.length, b.length); i++) { if (a[i] === NODATA || b[i] === NODATA) { pen = false; continue; } const x = a[i] / Y * W, y = fy(b[i]); if (pen) g.lineTo(x, y); else g.moveTo(x, y); pen = true; }
+    g.stroke();
+  } else {
+    const z = view(), fx = i => (i / X - z[0]) / (z[1] - z[0]) * W;
+    grid(g, W, H, 12, 8, z);
+    if (heat && P.persist && !zoom) { g.globalAlpha = .75; g.drawImage(heat, 0, 0, W, H); g.globalAlpha = 1; }
+    for (const ch of CH) { const f = REFS[ch]; if (!f) continue;
+      g.strokeStyle = C['ch' + ch.toLowerCase()]; g.globalAlpha = .55; g.lineWidth = 1; g.setLineDash([4, 3]);
+      g.beginPath(); let pen = false; f.v.forEach((v, i) => { if (v == null) { pen = false; return; } const x = fx(((i - f.x0) * f.dt) / (tdiv() / DX) + trigPx()), y = fy(v / vdiv(ch) * DY + YPOS[ch]); if (pen) g.lineTo(x, y); else g.moveTo(x, y); pen = true; });
+      g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
+    for (const [n, s] of Object.entries(t).reverse()) if (s?.length && traceOn(n)) { g.strokeStyle = C[COL[n]] || C.fg; g.lineWidth = 1.4; path(g, s, fx, fy); }
+    for (const ch of CH) if (shown(ch)) tag(g, 0, fy(YPOS[ch]), C['ch' + ch.toLowerCase()], ch);
+    const c = C['ch' + TRIG.src.toLowerCase()], ly = fy(MENU.V_T ?? 100);
+    g.strokeStyle = c; g.globalAlpha = .45; g.lineWidth = 1; g.setLineDash([6, 6]); line(g, 0, ly, W, ly); g.setLineDash([]); g.globalAlpha = 1;
+    tag(g, W, ly, c, 'T', true);
+    const tx = fx(trigPx()); if (tx >= 0 && tx <= W) { g.fillStyle = C.amber; g.beginPath(); g.moveTo(tx - 6, 0); g.lineTo(tx + 6, 0); g.lineTo(tx, 8); g.fill(); }
+    if (P.cursors !== 'OFF') { const k = P.cur; g.strokeStyle = g.fillStyle = C.accent; g.lineWidth = 1.5; g.setLineDash([5, 4]); g.font = '11px ui-monospace,Menlo,monospace';
+      if (/T/.test(P.cursors)) { line(g, k.a * W, 0, k.a * W, H); line(g, k.b * W, 0, k.b * W, H); g.fillText('A', k.a * W + 4, 34); g.fillText('B', k.b * W + 4, 34); }
+      if (/V/.test(P.cursors)) { line(g, 0, k.ya * H, W, k.ya * H); line(g, 0, k.yb * H, W, k.yb * H); g.fillText('a', 24, k.ya * H - 4); g.fillText('b', 24, k.yb * H - 4); }
+      g.setLineDash([]); }
+  }
+  if (!any) { g.fillStyle = C.muted; g.font = '13px system-ui'; g.textAlign = 'center'; g.fillText(CONN?.state === 'disconnected' ? 'Scope not connected. Plug it in and it will reconnect.' : 'Waiting for a trace…', W / 2, H / 2 - 12); g.textAlign = 'start'; }
+}
+// Persistence: every frame is added to one image that fades with the chosen time.
+let heatAt = 0;
+function addHeat(tracks) {
+  if (!P.persist) { heat = null; return; }
+  if (!heat) { heat = h('canvas', { width:X * 3, height:Y * 3 }); heatAt = performance.now(); }
+  const g = heat.getContext('2d'), now = performance.now();
+  if (P.persist > 0) { g.globalCompositeOperation = 'destination-out'; g.globalAlpha = 1 - Math.exp(-(now - heatAt) / 1000 / P.persist * 2); g.fillRect(0, 0, X * 3, Y * 3); }
+  heatAt = now; g.globalCompositeOperation = 'source-over'; g.globalAlpha = .35; g.lineWidth = 2;
+  for (const ch of CH) if (shown(ch)) { g.strokeStyle = C['ch' + ch.toLowerCase()]; path(g, tracks['CH' + ch] || [], i => i * 3, v => (Y - v) * 3); }
+}
+function changed() { STATS = {}; heat = null; }       // a setting moved: old frames no longer compare
+function labels() {
+  const pts = (view()[1] - view()[0]);
+  $('#lt').textContent = `${fmt(tdiv() * pts, 's')}/div${zoom && stopped() ? ` · zoom ×${+(1 / pts).toPrecision(2)}` : ''} · ${X} pts`;
+  $('#rt').textContent = 'T ' + trigText();
+  const L = $('#lb'); L.replaceChildren(...CH.filter(shown).map(c => h('span', { style:`color:var(--ch${c.toLowerCase()})` }, `${P.xy ? (c === 'A' ? 'X ' : 'Y ') : ''}${chName(c)} ${fmt(vdiv(c), 'V')}/div ${MENU['CP' + c] % 2 ? 'DC' : 'AC'} ×${probe(c)}`)),
+    ...(P.xy ? [] : [['T3S','trk3'],['T4S','trk4']].filter(([i]) => MENU[i]).map(([i, c]) => h('span', { style:`color:var(--${c})` }, item(i)))), ...(P.xy ? [] : CH.filter(c => REFS[c]).map(c => h('span', { style:`opacity:.6;color:var(--ch${c.toLowerCase()})` }, 'R' + c))));
+  $('#plot').classList.toggle('short', P.fft && !P.xy); $('#plot').classList.toggle('xy', P.xy); $('#fftbox').hidden = !P.fft || P.xy;
+  $('#zoom').hidden = !stopped() || P.xy;
+  $('#scope').style.cursor = P.xy ? '' : { T:'ew-resize', V:'ns-resize', TV:'crosshair' }[P.cursors] || (stopped() && zoom ? 'grab' : '');
+}
+
+// ---- FFT ------------------------------------------------------------------------
+const WIN = { Hann:[.5,.5], Blackman:[.42,.5,.08], 'Flat top':[.21558,.41663,.27726,.08358,.00695], Rectangle:[1] };
+function spectrum(ch) {
+  const s = LASTTRACKS?.['CH' + ch]; if (!s || !shown(ch)) return null;
+  const v = s.filter(x => x !== NODATA).map(x => volts(ch, x)), n = v.length; if (n < 64) return null;
+  const N = 2048, re = new Float64Array(N), im = new Float64Array(N), mean = v.reduce((a, b) => a + b, 0) / n; let sum = 0;
+  for (let i = 0; i < n; i++) { const w = WIN[P.fftWin].reduce((a, k, m) => a + (m % 2 ? -k : k) * Math.cos(2 * Math.PI * m * i / (n - 1)), 0); re[i] = (v[i] - mean) * w; sum += w; }
+  for (let i = 1, j = 0; i < N; i++) { let b = N >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; } }
+  for (let len = 2; len <= N; len <<= 1) for (let i = 0; i < N; i += len) for (let k = 0; k < len / 2; k++) {
+    const a = -2 * Math.PI * k / len, c = Math.cos(a), d = Math.sin(a), p = i + k, q = p + len / 2, x = re[q] * c - im[q] * d, y = re[q] * d + im[q] * c;
+    re[q] = re[p] - x; im[q] = im[p] - y; re[p] += x; im[p] += y; }
+  const db = Array.from({ length:N / 2 }, (_, i) => 20 * Math.log10(Math.max(1e-7, Math.hypot(re[i], im[i]) * 2 / sum / Math.SQRT2)));
+  return { db, fs:DX / tdiv(), step:DX / tdiv() / N, skip:Math.ceil(N / n) };
+}
+function drawFft() {
+  const [g, W, H] = fit($('#fft')), f = spectrum(P.fftSrc); grid(g, W, H, 10, 8);
+  if (!f) { $('#fl').textContent = `FFT ${chName(P.fftSrc)}: no trace`; $('#fr').textContent = ''; return; }
+  let pk = f.skip; for (let i = f.skip; i < f.db.length; i++) if (f.db[i] > f.db[pk]) pk = i;
+  const top = Math.ceil((f.db[pk] + 5) / 10) * 10, y = d => clamp((top - d) / 80, 0, 1) * H;
+  g.strokeStyle = C.fft; g.lineWidth = 1.2; g.beginPath(); f.db.forEach((d, i) => g.lineTo(i / f.db.length * W, y(d))); g.stroke();
+  $('#fl').textContent = `FFT ${chName(P.fftSrc)} · 0–${fmt(f.fs / 2, 'Hz', 3)} · ${top}…${top - 80} dBV · ${P.fftWin}`;
+  $('#fr').textContent = `Peak ${fmt(pk * f.step, 'Hz', 3)} · ${f.db[pk].toFixed(1)} dBV`;
+}
+
+// ---- plot gestures: handles, cursors, zoom ------------------------------------------
+function buildPlot() {
+  const plot = $('#plot'), c = $('#scope'), mk = (cls, start, move, at) => {
+    const e = h('div', { class:'grab', 'aria-hidden':true, style:`cursor:${cls}` }); let d = null;
+    e.onpointerdown = ev => { if (ev.button) return; ev.preventDefault(); e.setPointerCapture(ev.pointerId); d = { x:ev.clientX, y:ev.clientY, v:start(), go:false }; };
+    e.onpointermove = ev => { if (!d) return; const dx = ev.clientX - d.x, dy = ev.clientY - d.y; d.go ||= Math.hypot(dx, dy) > 4; if (d.go) move(d.v, dx / c.clientWidth, dy / c.clientHeight); };
+    e.onpointerup = e.onpointercancel = () => { d = null; };
+    on(() => { const p = at(); e.hidden = !p || P.xy || (zoom && stopped()); if (p) for (const k in p) e.style[k] = p[k]; });
+    $('#grabs').append(e);
+  }, top = v => `clamp(0px, calc(${(Y - v) / Y * 100}% - 22px), calc(100% - 44px))`;
+  mk('ew-resize', () => MENU.T_0, (v, dx) => { const n = clamp(Math.round(v + dx * 12), Math.max(1, MENU.XNP), Math.min(132, MENU.XNP + 12)); if (n !== MENU.T_0) setItem('T_0', n); },
+    () => trigPx() >= 0 && trigPx() <= X ? { top:'0px', left:`clamp(0px, calc(${trigPx() / X * 100}% - 22px), calc(100% - 44px))` } : null);
+  for (const ch of CH) mk('ns-resize', () => YPOS[ch], (v, _, dy) => setPos(ch, v - dy * Y), () => shown(ch) ? { left:'0px', top:top(YPOS[ch]) } : null);
+  mk('ns-resize', () => MENU.V_T, (v, _, dy) => setLevel(v - dy * Y), () => ({ right:'0px', top:top(MENU.V_T) }));
+  let drag = null, panX = null;
+  c.onpointerdown = e => { if (P.xy) return; const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, k = P.cur;
+    if (P.cursors === 'OFF') { if (stopped() && zoom) { panX = e.clientX; c.setPointerCapture(e.pointerId); } return; }
+    const l = []; if (/T/.test(P.cursors)) l.push(['a', Math.abs(x - k.a) * r.width], ['b', Math.abs(x - k.b) * r.width]); if (/V/.test(P.cursors)) l.push(['ya', Math.abs(y - k.ya) * r.height], ['yb', Math.abs(y - k.yb) * r.height]);
+    drag = l.reduce((m, q) => q[1] < m[1] ? q : m)[0]; c.setPointerCapture(e.pointerId); c.onpointermove(e); };
+  c.onpointermove = e => { const r = c.getBoundingClientRect();
+    if (panX != null && zoom) { const w = zoom[1] - zoom[0], a = clamp(zoom[0] - (e.clientX - panX) / r.width * w, 0, 1 - w); zoom = [a, a + w]; panX = e.clientX; sync(); }
+    if (drag) { P.cur[drag] = clamp(drag[0] === 'y' ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width, 0, 1); sync(); } };
+  c.onpointerup = c.onpointercancel = () => { if (drag) keep(); drag = panX = null; };
+  plot.addEventListener('wheel', e => { if (P.xy || !stopped()) return; e.preventDefault(); const r = c.getBoundingClientRect(); zoomBy(Math.exp(clamp(e.deltaY, -60, 60) / 120), (e.clientX - r.left) / r.width); }, { passive:false });
+  new ResizeObserver(drawSoon).observe(c);
+}
+function zoomBy(k, at) {
+  if (!stopped()) return; const [a, b] = view(), w = clamp((b - a) * k, 1 / 36, 1), p = a + (b - a) * at, s = clamp(p - w * at, 0, 1 - w);
+  zoom = w >= .999 ? null : [s, s + w]; sync();
+}
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || P.tab !== 'scope' || !META || document.querySelector('dialog[open], :popover-open') || e.target.matches('input:not([type=range]),select')) return;
+  if (e.key.startsWith('Arrow') && e.target.matches('input')) return;
+  const sel = c => { keyCh = c; say(`${chName(c)}: ↑/↓ step its Volts/div`); };
+  const act = { ' ':() => e.repeat || runStop(), s:() => e.repeat || single(), ArrowLeft:() => tstep(-1), ArrowRight:() => tstep(1), ArrowUp:() => vstep(keyCh, 1), ArrowDown:() => vstep(keyCh, -1),
+    1:() => sel('A'), a:() => sel('A'), 2:() => sel('B'), b:() => sel('B'), Escape:() => { zoom = null; sync(); } }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (act) { e.preventDefault(); act(); }
+});
+let keyCh = 'A';
+
+// ---- references and export ------------------------------------------------------------
+function freeze(ch) { const s = LASTTRACKS?.['CH' + ch]; if (!s?.length || !shown(ch)) return say(`No ${chName(ch)} trace to freeze`);
+  REFS[ch] = { v:s.map(x => x === NODATA ? null : volts(ch, x)), dt:tdiv() / DX, x0:trigPx() }; sync(); }
+function saveCsv() {
+  const on = CH.filter(c => shown(c) && LASTTRACKS?.['CH' + c]?.length); if (!on.length) return say('No trace to save');
+  const dt = tdiv() / DX, out = ['Time(s),' + on.map(c => `CH${c}(V)`).join()];
+  for (let i = 0; i < X; i++) out.push([((i - trigPx()) * dt).toPrecision(6), ...on.map(c => { const v = LASTTRACKS['CH' + c][i]; return v === NODATA || v == null ? '' : volts(c, v).toPrecision(5); })].join());
+  download(`ds213-${Date.now()}.csv`, out.join('\n') + '\n', 'text/csv');
+}
+function savePng() {
+  draw(); const src = [$('#scope'), ...(P.fft && !P.xy ? [$('#fft')] : [])], r = devicePixelRatio || 1, W = Math.max(...src.map(c => c.width)), top = src.reduce((a, c) => a + c.height, 0);
+  const lines = [[`${$('#lt').textContent} · ${$('#rt').textContent}`, C.muted], ...CH.filter(shown).map(c => [`${chName(c)} ${fmt(vdiv(c), 'V')}/div   ` + P.picks.filter(p => p[0] === c).map(p => `${KIND[p.slice(2)][0]} ${fmt(measVal(c, p.slice(2)), KIND[p.slice(2)][1])}`).join('   '), C['ch' + c.toLowerCase()]])];
+  const cells = P.xy ? [] : cursorCells(); if (cells.length) lines.push(['CUR   ' + cells.map(x => x.join(' ')).join('   '), C.accent]);
+  if (P.fft && !P.xy) lines.push([`${$('#fl').textContent} · ${$('#fr').textContent}`, C.fft]);
+  const o = h('canvas', { width:W, height:top + (lines.length * 17 + 14) * r }), g = o.getContext('2d'); g.fillStyle = C.plot; g.fillRect(0, 0, o.width, o.height);
+  let y = 0; for (const c of src) { g.drawImage(c, 0, y); y += c.height; }
+  g.font = `${11 * r}px ui-monospace,Menlo,monospace`; lines.forEach(([t, c], i) => { g.fillStyle = c; g.fillText(t, 8 * r, top + (18 + i * 17) * r); });
+  o.toBlob(b => download(`ds213-${Date.now()}.png`, b));
+}
+
+// ---- decoder view ---------------------------------------------------------------------
+let stream = false;
+function buildDecode() {
+  const d = { proto:'UART', baud:'9600', src:'A' }, rows = [], tb = h('tbody'), info = h('span', { class:'muted small' }), empty = h('p', { class:'muted' }, 'Nothing decoded yet. Press Decode once, or Stream to keep capturing.');
+  const add = r => { const t = new Date().toLocaleTimeString(); rows.push([t, r.text ?? r.ascii, r.hex]); tb.append(h('tr', {}, h('td', { class:'muted' }, t), h('td', {}, r.text || r.ascii), h('td', {}, r.hex)));
+    while (tb.children.length > 500) { tb.firstChild.remove(); rows.shift(); } empty.hidden = true; box.scrollTop = box.scrollHeight; };
+  const once = async () => { const r = await postJSON('/api/decode', d).catch(() => ({ ok:false, msg:'the GUI server did not answer' }));
+    if (r.ok === false || r.error) { info.textContent = r.msg || r.error; return false; }
+    if (r.bytes?.length) { add(r); info.textContent = `${r.bytes.length} bytes${d.proto === 'UART' && r.baud ? ` at ${r.baud} baud` : ''}`; } else info.textContent = 'No data in this capture'; return true; };
+  const b1 = btn('step', 'Decode once', async () => { b1.disabled = true; await once(); b1.disabled = false; }), b2 = btn('play', '', async () => { stream = !stream; sync(); while (stream) { await once(); await new Promise(r => setTimeout(r, 120)); } });
+  on(() => { b2.replaceChildren(icon(stream ? 'stop' : 'play'), stream ? 'Stop' : 'Stream'); b2.classList.toggle('on', stream); b1.disabled = stream; });
+  const set = k => v => { d[k] = v; sync(); }, uart = h('div', { class:'stack' }, row('Baud', pick(['9600','19200','38400','57600','115200','AUTO'].map(x => [x, x === 'AUTO' ? 'Detect' : x]), () => d.baud, set('baud'), 'Baud')),
+    row('Input', seg(['A','B','C','D'].map(x => [x, x]), () => d.src, set('src'), 'Input'))), wires = h('p', { class:'small muted' });
+  on(() => { uart.hidden = d.proto !== 'UART'; wires.textContent = { UART:'8 data bits, no parity, 1 stop bit. Each capture is a short window: a fast stream has gaps between windows.', SPI:'Clock on C, MOSI on A, MISO on B, chip select on D. Mode 0, most significant bit first.', I2C:'Clock (SCL) on C, data (SDA) on D.' }[d.proto]; });
+  const box = h('div', { class:'dtable' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Time'), h('th', {}, 'Text'), h('th', {}, 'Hex'))), tb), empty);
+  $('#v-decode').append(h('div', { class:'col' }, h('div', { class:'bar' }, b1, b2, info, h('span', { class:'grow' }), btn('save', 'CSV', () => rows.length ? download('ds213-decode.csv', 'Time,Text,Hex\n' + rows.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join()).join('\n') + '\n', 'text/csv') : 0),
+    btn('reset', 'Clear', () => { rows.length = 0; tb.replaceChildren(); empty.hidden = false; info.textContent = ''; })), h('div', { class:'panel' }, box)),
+    h('aside', {}, h('div', { class:'panel' }, h('h2', {}, 'Protocol'), h('div', { class:'stack' }, seg(['UART','SPI','I2C'].map(x => [x, x === 'I2C' ? 'I²C' : x]), () => d.proto, set('proto'), 'Protocol'), uart, wires))));
+}
+
+// ---- generator view -------------------------------------------------------------------
+const SHAPES = [['Sine','M2 14Q11 -10 20 14T38 14T56 14T62 4'],['Triangle','M2 26L14 3 26 26 38 3 50 26 62 3'],['Saw','M2 26L22 3V26L42 3V26L62 3V26'],['Square','M2 26V3H17V26H32V3H47V26H62'],
+  ['Pulse 25 %','M2 26V3H9V26H30V3H37V26H58V3H62'],['Pulse 75 %','M2 26V3H23V26H30V3H51V26H58V3H62'],['Noise','M2 14l3-9 3 17 3-12 3 6 3-13 3 20 3-10 3 4 3-11 3 16 3-18 3 13 3-4 3 8 3-16 3 12 3-6 3 11 3-13'],['Sweep','M2 26V3H14V26H25V3H34V26H42V3H48V26H53V3H57V26H60V3H62']];
+function buildGen() {
+  const max = () => META.analog_out.includes(MENU.OUT) ? META.analog_frq_max : VAL.FRQ.length - 1;
+  const cards = SHAPES.map(([n, p], i) => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 64 28" fill="none" stroke="currentColor" stroke-width="2"><path d="${p}"/></svg>`;
+    return h('button', { class:'shape', onclick:() => setItem('OUT', i) }, t.content.firstChild, h('b', {}, n), h('small', { class:'mono' }, n === 'Sweep' ? '10 Hz–8 MHz' : META.analog_out.includes(i) ? '≤ 20 kHz' : '≤ 8 MHz')); });
+  const f = h('input', { id:'freq', class:'mono', type:'text', 'aria-label':'Frequency', onfocus:() => f.select(), onkeydown:e => { if (e.key === 'Enter') f.blur(); }, onblur:() => { const t = f.value.trim(), m = /^([\d.]+)\s*(k|m|meg)?\s*(hz)?$/i.exec(t);
+    if (m && +m[1] > 0) { const hz = +m[1] * ({ k:1e3, m:1e6, meg:1e6 }[(m[2] || '').toLowerCase()] || 1), l = NUM.FRQ.slice(0, max() + 1); let b = 0; l.forEach((v, i) => { if (Math.abs(Math.log(v / hz)) < Math.abs(Math.log(l[b] / hz))) b = i; });
+      note.textContent = Math.abs(l[b] / hz - 1) > .001 ? `The scope offers fixed frequencies. ${fmt(hz, 'Hz')} became ${fmt(l[b], 'Hz')}.` : ''; setItem('FRQ', b); } else note.textContent = `“${t}” is not a frequency. Try 1k or 2 MHz.`; sync(); } });
+  const chips = VAL.FRQ.map((_, i) => h('button', { class:'mono', onclick:() => { note.textContent = ''; setItem('FRQ', i); } }, fmt(NUM.FRQ[i], 'Hz'))), note = h('p', { class:'small', style:'color:var(--amber);text-align:center;margin-top:10px;min-height:16px' }), title = h('span');
+  on(() => { cards.forEach((c, i) => { c.classList.toggle('on', MENU.OUT === i); c.setAttribute('aria-pressed', MENU.OUT === i); }); chips.forEach((c, i) => { c.classList.toggle('on', MENU.FRQ === i); c.disabled = i > max(); });
+    if (document.activeElement !== f) f.value = fmt(NUM.FRQ[MENU.FRQ], 'Hz'); title.textContent = MENU.OUT === 7 ? 'Sweep rate (higher is faster)' : 'Frequency'; });
+  $('#v-gen').append(h('div', { class:'col' }, h('div', { class:'panel' }, h('h2', {}, 'Waveform'), h('div', { class:'shapes' }, cards)), h('div', { class:'panel' }, h('h2', {}, title), h('div', { style:'padding:14px 0' }, f, h('div', { class:'chips' }, chips), note))),
+    h('aside', {}, h('div', { class:'panel' }, h('h2', {}, 'Output', h('span', { class:'badge ok mono grow' }, 'ALWAYS ON')), h('p', { class:'small muted' }, 'The DS213 drives its OUT connector whenever it is on, and keeps going when you switch views. It has no output switch or level setting.'))));
+}
+
+// ---- header: tabs, screen picture, menu --------------------------------------------------
+function buildHead() {
+  const tabs = [['scope','wave','Oscilloscope'],['decode','dec','Decoder'],['gen','gen','Generator']];
+  $('#tabs').append(...tabs.map(([id, i, t]) => h('button', { role:'radio', 'data-tab':id, onclick:() => { P.tab = id; if (id !== 'decode') stream = false; keep(); sync(); } }, icon(i), t)));
+  on(() => { for (const [id] of tabs) { $('#v-' + id).hidden = P.tab !== id; $(`[data-tab=${id}]`).setAttribute('aria-checked', P.tab === id); } });
+  $('#shot').append(icon('cam')); $('#shot').setAttribute('aria-label', 'Scope screen'); $('#shot').onclick = screenShot;
+  const themes = [['system','System'],['dark','Dark'],['carbon','Carbon'],['datasheet','Datasheet'],['frontpanel','Front panel']];
+  $('#m-more').append(h('div', { class:'mh' }, 'On the scope'), mi('Auto set', 'Runs on the scope itself', () => action('/api/fw_autoset', 'Auto set on the scope…')),
+    mi('Centre traces and cursors', 'Positions and trigger level back to the middle', () => action('/api/zero', 'Centring…')),
+    mi('Calibrate offsets…', 'About 15 s, inputs disconnected', () => ask('Calibrate offsets?', 'Disconnect everything from the inputs first. This overwrites the scope’s current offset calibration and takes about 15 seconds.', 'Calibrate', () => action('/api/calibrate', 'Calibrating, about 15 s…'))),
+    mi('Restart the scope…', 'Settings are kept', () => ask('Restart the scope?', 'The connection drops for about 10 seconds and comes back by itself. On a Mac, the password dialog may appear.', 'Restart', () => action('/api/reboot', 'Restarting the scope…'))),
+    h('div', { class:'sep' }), h('div', { class:'mh' }, 'Theme'), h('div', { style:'padding:4px 8px 8px' }, pick(themes, () => P.theme, v => { P.theme = v; keep(); setTheme(); }, 'Theme')));
+  place($('#more'), $('#m-more')); matchMedia('(prefers-color-scheme: light)').addEventListener('change', setTheme);
+}
+function screenShot() {
+  const d = $('#d-shot'), box = h('div', { id:'shotbox' }); let blob = null;
+  const save = btn('save', 'Save PNG', () => download(`ds213-screen-${Date.now()}.png`, blob), null, 'accent'), again = btn('reset', 'Retake', take);
+  async function take() { box.replaceChildren('Reading the screen, about 7 s…'); save.disabled = again.disabled = true; pausePoll = true;
+    try { const r = await fetch('/api/devscreen'); if (!r.ok) throw new Error((await r.json()).error); blob = await r.blob(); const u = URL.createObjectURL(blob), im = h('img', { src:u, alt:'Scope screen' }); im.onload = () => URL.revokeObjectURL(u); box.replaceChildren(im); save.disabled = false; }
+    catch (e) { box.replaceChildren(e.message); } finally { again.disabled = false; pausePoll = false; } }
+  d.replaceChildren(h('h2', {}, 'Scope screen'), box, h('div', { class:'acts' }, again, save, btn(null, 'Close', () => d.close()))); d.showModal(); take();
+}
+
+// ---- live loop: one frame and one setting per round, readouts twice a second ----------------
+let pausePoll = false, next = 0, measAt = 0, frames = [], ids = [];
+function takeMenu(m, since) { let ch = false; for (const k in m) if (m[k] != null && m[k] !== MENU[k] && fresh(k, since)) { MENU[k] = m[k]; ch = true; } if (ch) changed(); return ch; }
+function takeSide(r, since) {
+  for (const c of CH) if (r.ypos && r.ypos[c] !== YPOS[c] && fresh('Y' + c, since)) { YPOS[c] = r.ypos[c]; changed(); }
+  if (r.trig_src && fresh('trig', since)) TRIG.src = r.trig_src;
+}
+async function readMenu() { const t = performance.now(); takeMenu(await getJSON('/api/menu'), t); sync(); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function loop() {
+  let wasUp = true;
+  for (;;) {
+    const t0 = performance.now(); let wait = P.rate;
+    if (pausePoll || document.hidden) { await sleep(150); continue; }
+    try {
+      if (P.tab === 'scope') {
+        const r = await getJSON('/api/traces'); CONN = r.conn; takeSide(r, t0);
+        if (!pausePoll) { LASTTRACKS = r.tracks; addHeat(r.tracks); }
+        integrity(r.integrity); frames.push(t0); while (frames[0] < t0 - 3000) frames.shift();
+        if (t0 - measAt > 500 && CONN.state !== 'disconnected' && CONN.state !== 'rebooting') { measAt = t0; const m = await getJSON('/api/meas'); MEAS = m.meas; takeSide(m, t0); addStats(); }
+      }
+      const up = !['disconnected','rebooting','connecting'].includes(CONN?.state);
+      if (up && !wasUp) await readMenu(); wasUp = up;
+      if (up && !stream) { const id = ids[next++ % ids.length], t = performance.now(); takeMenu(await getJSON('/api/menu?items=' + id), t); } 
+      if (!up) wait = Math.max(wait, 700); else if (P.tab !== 'scope') wait = Math.max(wait, 200);
+      const s = CONN?.state;
+      setStatus(s === 'synthetic' ? 'Synthetic signal' : s === 'rebooting' ? 'Restarting…' : s === 'disconnected' ? 'Not connected, searching…' : 'Connected', s === 'disconnected' ? 'err' : s === 'rebooting' ? 'busy' : 'live');
+      $('#status').title = CONN?.msg || '';
+      $('#fps').textContent = up && P.tab === 'scope' && frames.length > 1 ? `${((frames.length - 1) / (frames.at(-1) - frames[0]) * 1000).toFixed(1)} frames/s` : '';
+    } catch (e) { setStatus('GUI server not answering', 'err'); wait = 1500; }
+    sync(); await sleep(Math.max(10, wait - (performance.now() - t0)));
+  }
+}
+function integrity(i) {
+  const e = $('#integrity'); if (!i) return;
+  const bad = Object.entries(i.tracks).filter(([, v]) => v.bad || !v.valid); e.style.color = bad.length ? 'var(--amber)' : '';
+  e.textContent = Object.entries(i.tracks).map(([k, v]) => v.bad ? `${k} ${v.bad} bad samples` : `${k} ${v.valid}/${v.n}`).join(' · ');
+}
+async function init() {
+  setTheme();
+  try { META = await getJSON('/api/meta'); } catch { setStatus('GUI server not answering', 'err'); return setTimeout(init, 1500); }
+  NODATA = META.nodata; $('#backend').textContent = META.backend; if (P.tab !== 'scope' && !$('#v-' + P.tab)) P.tab = 'scope';
+  for (const c of META.controls) { ids.push(c.id); MENU[c.id] = c.min; if (c.values) { VAL[c.id] = c.values; NUM[c.id] = c.values.map(parseVal); } }
+  MENU.V_T = 100; MENU.T_0 = 6;
+  CONN = META.conn; YPOS = { ...META.ypos }; TRIG.src = META.trig_src;
+  buildHead(); buildTools(); buildSide(); buildMeas(); buildPlot(); buildDecode(); buildGen(); on(labels); sync();
+  await readMenu().catch(() => {}); loop();
+}
+init();
+</script>
+</body></html>

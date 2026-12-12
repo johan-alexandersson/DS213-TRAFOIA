@@ -124,7 +124,7 @@ After a one-time `host/99-ds213.rules` install (udev, no more sudo), the control
 surface is testable with no hardware fiddling and no reflash:
 
 ```bash
-python3 host/test_wire.py            # 27 device-free wire-format assertions, exit 0/1
+python3 host/test_wire.py            # 40 device-free assertions, exit 0/1
 python3 host/selftest.py             # 75 live assertions (control surface + MEAS + YN/VT), exit 0/1
 python3 host/ds213ctl.py ping        # PONG
 python3 host/ds213ctl.py --list      # every controllable item + its named values

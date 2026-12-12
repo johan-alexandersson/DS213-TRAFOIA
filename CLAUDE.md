@@ -18,7 +18,8 @@ pin map and image here assumes DS213 hardware.
   (own `Libraries/`, `Makefile`, `STM32F103VCT6_APP.ld`); depends on nothing else in the repo.
   - `Program/APP/Control.c` — host command/response hook + front-panel long-press actions.
   - `Program/APP/Decode.c` — on-device logic capture + UART/SPI/I2C decoders (K3 long-press modal).
-  - `host/` — PC tools: `ds213ctl.py` (the `Scope` class + CLI), `gui.py` (browser scope),
+  - `host/` — PC tools: `ds213ctl.py` (the `Scope` class + CLI), `gui.py` (browser scope server; the page is
+    `gui_page.html`, one dependency-free file),
     `mcp_factory.py` (LLM/MCP surface), `screenshot.py`, `plot_csv.py` (plot a recorded
     waveform CSV; `--view screen` overlays frames into one LCD-comparable sweep),
     `selftest.py`, `test_wire.py`.
@@ -54,10 +55,13 @@ python3 DS213-TRAFOIA/host/ds213ctl.py screenshot -o s.png    # render the scope
 python3 DS213-TRAFOIA/host/ds213ctl.py devshot -o lcd.png     # TRUE LCD-GRAM device screenshot
 python3 DS213-TRAFOIA/host/gui.py                        # browser scope -> :8213 (stdlib only)
 python3 DS213-TRAFOIA/host/selftest.py                   # ~75 live assertions on HW, exit 0/1
-python3 DS213-TRAFOIA/host/test_wire.py                  # 27 device-free wire-format assertions
+python3 DS213-TRAFOIA/host/test_wire.py                  # 40 device-free assertions
 ```
 
 - **No sudo** once `DS213-TRAFOIA/host/99-ds213.rules` is installed (udev rw on `0483:5720`).
+- **macOS**: `Scope` finds `/dev/rdiskN` via `ioreg`, unmounts the volume, and opens it directly or through
+  `authopen` (password dialog; `sudo chown "$USER" /dev/rdiskN` per replug avoids it). It refuses to write
+  unless the response sector already carries `DS213RSP`. Flashing: `docs/INSTALL.md` ("On macOS").
 - `selftest.py` is the live regression suite — run it after any control-surface change (unattended,
   exit 0/1). `test_wire.py` runs the wire-format checks with no device. `gui.py --synthetic` runs the
   GUI with no hardware.
@@ -84,6 +88,8 @@ Command set:
   `Track[]` Y-pixels run **0=bottom .. 200=top** (high voltage = large value), so the host renderers
   (`gui.py` canvas, `screenshot.py`) plot `Y_SIZE - sample` to match the physical screen right-side-up.
 - `MEAS <ch>` — on-screen auto-measurements (Vpp/Vmax/Vmin/Vavg/Vrms + Frq/Cyc/Duty/TwH/TwL).
+- `Vt[ch]`, `Yn[ch]` and `Track[]` share one 0..200 bottom-up scale: trigger volts = `(Vt - Yn) / 25 * V/div`.
+  Neither array can be read back; `gui.estimate_yn()` recovers `Yn` from a trace and its Vmax/Vmin.
 - `YN <ch> <val>` / `VT <ch> <val>` — vertical position `Yn[ch]` / trigger level `Vt[ch]`; `VT` also
   selects that channel as the single trigger source `Menu[V_T].Src` (the scope triggers on one channel
   at a time). These drive side-array knobs the factory UI keeps outside `Menu[]`, so they are **not**

@@ -42,6 +42,7 @@ Do not assume `/dev/sdb`. Identify the freshly-appeared removable disk:
 ```bash
 lsblk -dno NAME,SIZE,RM,MODEL | grep -i ' 1 '    # RM=1 removable; the DFU disk is small (~8 MB)
 ```
+On macOS use `diskutil list external physical` and look for `DFU_V3_…` (2.1 MB, 512-byte blocks).
 Confirm the device node (e.g. `/dev/sdb`) with the user if more than one removable disk is present.
 Flashing the wrong block device is destructive — when unsure, ask.
 
@@ -50,6 +51,12 @@ Flashing the wrong block device is destructive — when unsure, ask.
 recovery/dfuload/dfuload /dev/sdb cp DS213-TRAFOIA/build/DS213_GCC.hex
 ```
 (`dfuload` is built from source under `recovery/dfuload/`; build it there if missing.)
+
+On macOS, unmount first, and have the user run it in their own terminal (sudo needs a password):
+`diskutil unmountDisk /dev/diskN && sudo recovery/dfuload/dfuload /dev/diskN cp <hex>`
+
+**Check the bootloader's verdict before power-cycling:** once the DFU disk remounts, its root holds
+`A.RDY` (accepted) or `A.ERR` (rejected). `dfuload` finishing without errors does not prove success.
 
 ### 5. Power-cycle (USER does this)
 > Power the DS213 off and on again (**no buttons**) — it boots the scope.

@@ -71,17 +71,32 @@ driver, no enumeration risk. From `ds213ctl.py` / the `Scope` class:
 
 ## 4. Browser GUI (`gui.py`, stdlib only)
 
-Open `http://127.0.0.1:8213`. Live at a glance:
+![Browser GUI with a synthetic signal](screenshots/public-gui.png)
 
-- **Live traces** + per-channel measurement cards + a per-frame data-integrity readout.
-- **Run / Pause** button to freeze and resume acquisition.
-- **Drag the trigger level** with the mouse, right on the trace (it pushes to the device live).
-- **Hidden channels respect the device** — set a channel's coupling to HIDE and it disappears from the
-  GUI too (it used to keep drawing stale buffer data).
-- **Generator, trigger, channel, meters** panels mirroring the device menu.
-- **Auto Set** (host-side) and **FW Auto** (on-device) buttons.
-- **Recorder → CSV**, **device PNG** and **true LCD** screenshot buttons, **decode** stream, **cal**,
-  **reboot** (with graceful rediscovery), zero.
+Open `http://127.0.0.1:8213`. Screenshots elsewhere in this document show the
+earlier design.
+
+**Oscilloscope**
+- **Run/Stop, Single, Auto** and the traces on a 12 × 8 division grid, about 12 frames/s over USB.
+- **Drag on the plot:** the A and B tags move the traces, the T tag sets the trigger level, the top marker sets the
+  trigger position.
+- **Measurement table** with min, max, mean and σ. Choose up to 8 of 20 readouts.
+- **Cursors** (time, level or both), **FFT**, **X-Y**, **persistence** and a frozen **reference trace** per channel.
+- While stopped: zoom with the wheel, drag to pan.
+- **Export** the screen as CSV (volts) or PNG. The **Recorder** section saves consecutive screens as CSV.
+- **Keys:** Space Run/Stop, S Single, ←/→ time/div, ↑/↓ volts/div, A/B pick the channel, Esc ends the zoom.
+
+**Decoder** — UART, SPI and I²C, one capture or a stream, in a table you can save as CSV.
+
+**Generator** — eight waveforms and the scope's fixed frequencies. Type `10k` and it picks the nearest. Analog
+waveforms stop at 20 kHz, where the firmware's frequency table ends.
+
+**Everywhere** — the camera button shows the scope's own screen (about 7 s, no Pillow needed). The ⋮ menu has
+on-scope auto set, centring, calibration, restart and the colour theme.
+
+**What the scope does not report:** trace position, trigger level and trigger source. The GUI works positions out from
+each trace and its Vmax/Vmin readings. A trigger level or source set on the scope itself is not seen until you set it
+in the GUI.
 
 ## 5. Recorded-waveform plotting (`plot_csv.py`)
 

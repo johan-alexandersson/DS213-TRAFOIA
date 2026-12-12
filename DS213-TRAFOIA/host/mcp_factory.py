@@ -81,7 +81,10 @@ def _err(exc: Exception) -> dict:
     msg = str(exc) or exc.__class__.__name__
     out = {"ok": False, "error": msg}
     if isinstance(exc, PermissionError) or "Permission" in msg:
-        out["hint"] = ("need rw on the scope block device -- install host/99-ds213.rules "
+        out["hint"] = ('need rw on the scope block device -- on macOS run: '
+                       'sudo chown "$USER" /dev/rdiskN (again after each replug)'
+                       if sys.platform == "darwin" else
+                       "need rw on the scope block device -- install host/99-ds213.rules "
                        "or run with sudo")
     return out
 

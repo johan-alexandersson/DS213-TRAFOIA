@@ -1,7 +1,7 @@
 # Install & setup
 
-Everything below is Linux-first (tested there). macOS works for the host tools with minor path
-differences; Windows host tooling is partial (a Windows DFU writer exists in `recovery/`).
+Everything below is Linux-first (tested there). macOS works too, with
+the differences in [On macOS](#on-macos); Windows host tooling is partial (a Windows DFU writer exists in `recovery/`).
 
 ## 0. What you need
 
@@ -42,6 +42,27 @@ Verify it's alive:
 python3 DS213-TRAFOIA/host/ds213ctl.py ping     # -> PONG
 python3 DS213-TRAFOIA/host/selftest.py          # ~75 live checks, exit 0/1
 ```
+
+### On macOS
+
+Flashing, the CLI and the GUI were verified on macOS 27 (Apple silicon) on 2026-12-12.
+
+**Flash.** Enter DFU mode as above, then find the disk named `DFU_V3_…` (2.1 MB) with
+`diskutil list external physical`. Replace `N` with its number, which can change on every replug:
+```bash
+(cd recovery/dfuload && sh build.sh)         # once: builds dfuload with the Xcode command line tools
+diskutil unmountDisk /dev/diskN && sudo recovery/dfuload/dfuload /dev/diskN cp release/DS213_scope.hex
+ls /Volumes/DFU*                             # A.RDY = accepted, A.ERR = rejected
+```
+Check for `A.RDY` before power-cycling: "Finished writing" only means the Mac sent the file.
+
+**Control.** There is no udev rule to install. The tools find the scope themselves, unmount its `DS213`
+volume while they use it (replug to mount it again), and show the macOS password dialog to open the raw
+disk. To avoid a dialog per command, run this after each replug or scope restart:
+```bash
+sudo chown "$USER" /dev/rdiskN
+```
+Do this for the MCP server in particular, because it reopens the scope on every call.
 
 > **Gotcha:** flashing/SWD shares the USB D+/D- lines. **Remove all J-Link/ST-Link leads before using
 > USB**, or enumeration fails with `error -71`.
@@ -98,6 +119,8 @@ scope's 8 MB FAT disk so they travel with the device — but they still need Pyt
 ## Troubleshooting
 
 - **`scope disk not found`** → not plugged in / not flashed with this firmware / udev rule missing (try sudo).
+- **`no control channel` (macOS)** → the scope answers as a disk but not as this firmware: flash it, or turn
+  **PCLink** on in the scope's settings menu.
 - **`error -71` / flaky enumeration** → J-Link leads attached. Remove them.
 - **GUI shows "rebooting…" forever** → give it ~15 s after a reboot; the device re-enumerates.
 - **`decode` returns nothing** → use the GUI's decode **stream** (single shots land in idle gaps), and

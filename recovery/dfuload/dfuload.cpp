@@ -15,6 +15,28 @@
 //#define dprintf(...)
 #define dprintf printf
 
+// The bootloader has a single sector buffer and parses the HEX as it arrives, so it
+// needs whole sectors in file order. Any I/O error is fatal: carrying on would leave a gap.
+#define SECTOR 512
+
+void read_sector(int fd, uint8_t* buf, off_t ofs)
+{
+    if (pread(fd, buf, SECTOR, ofs) != SECTOR)
+    {
+        fprintf(stderr, "\nRead error at %llx, errno=%d\n", (long long)ofs, errno);
+        exit(1);
+    }
+}
+
+void write_sector(int fd, const uint8_t* buf, off_t ofs)
+{
+    if (pwrite(fd, buf, SECTOR, ofs) != SECTOR)
+    {
+        fprintf(stderr, "\nWrite error at %llx, errno=%d\n", (long long)ofs, errno);
+        exit(1);
+    }
+}
+
 int root_dir_addr(int fd, struct bpb33* bpb)
 {
     uint32_t offset;
@@ -28,18 +50,19 @@ int root_dir_addr(int fd, struct bpb33* bpb)
 void _readdi(int fdi, direntry& dirent, int direntofs, bool verb)
 {
     dprintf("Read direntry at %x", direntofs);
-    lseek(fdi, direntofs, SEEK_SET);
-    if (read(fdi, &dirent, sizeof(direntry)) != sizeof(direntry) || errno != 0)
-        fprintf(stderr, "Read error! errno=%d \n", errno);
+    uint8_t sector[SECTOR];
+    read_sector(fdi, sector, direntofs - direntofs % SECTOR);
+    memcpy(&dirent, sector + direntofs % SECTOR, sizeof(direntry));
     dprintf(" ok\n");
 }
 
 void _writedi(int fdi, direntry& dirent, int direntofs)
 {
     dprintf("Updating direntry at %x", direntofs);
-    lseek(fdi, direntofs, SEEK_SET);
-    if (write(fdi, &dirent, sizeof(direntry)) != sizeof(direntry) || errno != 0)
-        fprintf(stderr, "Write error!\n");
+    uint8_t sector[SECTOR];
+    read_sector(fdi, sector, direntofs - direntofs % SECTOR);
+    memcpy(sector + direntofs % SECTOR, &dirent, sizeof(direntry));
+    write_sector(fdi, sector, direntofs - direntofs % SECTOR);
     dprintf(" ok\n");
 }
 
@@ -130,31 +153,20 @@ bool checkCompatibility(int fdi, bpb33* bpb)
 
 void fill_clusters(FILE*fd, int fdi, struct bpb33* bpb)
 {
-    uint32_t clust_size;
-    uint8_t *buf;
-    uint32_t rdl;
+    uint8_t buf[SECTOR] = {0};
+    size_t rdl;
     uint32_t total = 0;
 
-    clust_size = bpb->bpbSecPerClust * bpb->bpbBytesPerSec;
-    buf = (uint8_t*)malloc(clust_size);
-
-    lseek(fdi, 0xf000, SEEK_SET);
-    do
+    while ((rdl = fread(buf, 1, SECTOR, fd)) > 0)
     {
-	rdl = fread(buf, 1, clust_size, fd); 
-	if (rdl == 0)
-          break;
-
         dprintf(".");
-
-        if (write(fdi, buf, rdl) != rdl || errno != 0)
-          fprintf(stderr, "Write error e:%d!\n", errno);
+        fflush(stdout);
+        write_sector(fdi, buf, 0xf000 + total);
         total += rdl;
-    } while (rdl == clust_size);
+        memset(buf, 0, SECTOR);  // zero padding for the last, partial sector
+    }
 
     dprintf("\nFinished writing %d bytes\n", total);
-
-    free(buf);
 }
 
 void prepare_dirent(struct direntry *dirent)
@@ -201,12 +213,24 @@ int main(int argc, const char * argv[])
       return 1;
     }
 
+    const char* path = argv[1];
+#ifdef __APPLE__
+    // /dev/diskN goes through the buffer cache, which can send sectors out of order
+    // (the bootloader then rejects the file as A.ERR). /dev/rdiskN is uncached.
+    char raw[64];
+    if (strncmp(path, "/dev/disk", 9) == 0)
+    {
+      snprintf(raw, sizeof(raw), "/dev/r%s", path + 5);
+      path = raw;
+    }
+#endif
+
     // DS203 disconnects and reconnects in regular intervals on OSX
-    printf("Opening: '%s' ...", argv[1]);
+    printf("Opening: '%s' ...", path);
     int fd = 0;
     for (int i=0; i<50; i++)
     {
-      fd = open(argv[1], O_RDWR);
+      fd = open(path, O_RDWR);
       if (fd>0)
         break;
       printf(".");
@@ -218,10 +242,11 @@ int main(int argc, const char * argv[])
 
     if (fd<=0)
     {
-      fprintf(stderr, "Failed to open disk '%s', errno:%d\n", argv[1], errno);
+      fprintf(stderr, "Failed to open disk '%s', errno:%d\n", path, errno);
       return 1;
     }
 
+    errno = 0;  // a failed open() retry above must not look like a read error below
     bpb33* bpb = check_bootsector(fd);
 
     if (strcmp(argv[2], "cp") == 0 && argc == 4)
@@ -236,7 +261,7 @@ int main(int argc, const char * argv[])
         }
 
         int direntofs = get_empty_dirent(root_dir_addr(fd, bpb), fd, bpb);
-        direntry dirent;
+        direntry dirent = {};
 	prepare_dirent(&dirent);
 
 	// writing operations

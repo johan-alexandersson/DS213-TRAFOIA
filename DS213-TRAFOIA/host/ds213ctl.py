@@ -12,8 +12,14 @@ back with no new USB interface. Pairs with Program/APP/Control.c.
 Importable:  from ds213ctl import Scope;  s=Scope();  s.set("TIM",6);  s.get("TIM")
 CLI:         sudo ds213ctl.py set TIM 6 | get TIM | ping | --list
 (needs rw on the block device: run via sudo, or install the udev rule.)
+
+macOS: the disk is /dev/rdiskN. Without access to it, Scope() shows the system
+password dialog (authopen); it also unmounts the DS213 volume, since macOS refuses
+raw writes to a mounted disk. Replugging the scope mounts it again.
 """
-import argparse, fcntl, glob, mmap, os, sys, time
+import argparse, fcntl, glob, mmap, os, plistlib, re, socket, subprocess, sys, time
+
+IS_MAC = sys.platform == "darwin"
 
 ITEMS = {  # Menu.h umenu_itemu enum -> index
     "CPA":0,"RNA":1,"CPB":2,"RNB":3,"T3S":4,"T4S":5,"XNP":6,"V_T":7,"TRG":8,
@@ -106,11 +112,13 @@ def parse_meas_response(text, data):
     if CAP_OFF + ln > len(data):
         raise ValueError(f"payload {ln}B at off {CAP_OFF} exceeds sector {len(data)}")
     blob = data[CAP_OFF:CAP_OFF + ln].split(b"\0", 1)[0].decode("ascii", "replace")
-    meas = {}
+    meas, k = {}, None
     for tok in blob.split():
         if "=" in tok:
             k, v = tok.split("=", 1)
             meas[k] = v
+        elif k:
+            meas[k] += tok          # three-digit values are padded: "Vavg=-240 mV"
     return ch, meas
 
 
@@ -141,7 +149,105 @@ def _read(p):
         return ""
 
 
+# --- macOS: disk discovery + raw access (no /sys, O_DIRECT or udev there) -------
+_mac_refused = {}       # IORegistry id -> reason; a replug gets a new id, so the GUI's
+                        # reconnect loop can't re-prompt or re-unmount on every poll
+
+
+def parse_ioreg_disks(blob):
+    """Pure parser: `ioreg -a -r -c IOBlockStorageDevice -l` XML -> whole-disk dicts."""
+    disks = []
+
+    def walk(node, vendor, model):
+        ch = node.get("Device Characteristics")
+        if ch:
+            vendor = str(ch.get("Vendor Name", "")).strip()
+            model = str(ch.get("Product Name", "")).strip()
+        if node.get("Whole") and "BSD Name" in node:
+            disks.append({"dev": "/dev/r" + node["BSD Name"], "vendor": vendor, "model": model,
+                          "size": node.get("Size", 0), "bs": node.get("Preferred Block Size", 512),
+                          "removable": bool(node.get("Removable")),
+                          "rdev": (node.get("BSD Major"), node.get("BSD Minor")),
+                          "id": node.get("IORegistryEntryID")})
+        for child in node.get("IORegistryEntryChildren", []):
+            walk(child, vendor, model)
+    for root in (plistlib.loads(blob) if blob.strip() else []):
+        walk(root, "", "")
+    return disks
+
+
+def mac_scope_disks(disks):
+    """The subset of parse_ioreg_disks() that is a DS213 scope disk."""
+    return [d for d in disks if ("MiniWare" in d["vendor"] or "8MB" in d["model"])
+            and d["removable"] and 0 < d["size"] <= MAX_DISK_BYTES]
+
+
+def _mac_disks():
+    return parse_ioreg_disks(subprocess.run(
+        ["/usr/sbin/ioreg", "-a", "-r", "-c", "IOBlockStorageDevice", "-l"],
+        capture_output=True, timeout=10).stdout)
+
+
+def _mac_disk(dev):
+    """Scope-disk entry for /dev/diskN or /dev/rdiskN; refuses anything else."""
+    dev = re.sub(r"^/dev/disk", "/dev/rdisk", dev)
+    for d in mac_scope_disks(_mac_disks()):
+        if d["dev"] == dev:
+            return d
+    raise SystemExit(f"refusing {dev}: not a connected DS213 scope disk")
+
+
+def _authopen(dev, flags, timeout=120):
+    """Open `dev` via Apple's authopen (system password dialog), which passes the
+    open descriptor back over a socket. Returns the fd, or None if not granted."""
+    ours, theirs = socket.socketpair()
+    with ours:
+        with theirs:
+            proc = subprocess.Popen(
+                ["/usr/libexec/authopen", "-stdoutpipe", "-o", str(flags), dev],
+                stdin=subprocess.DEVNULL, stdout=theirs)
+        ours.settimeout(timeout)
+        try:
+            fds = socket.recv_fds(ours, 1024, 1)[1]
+        except OSError:                            # includes the timeout
+            fds = []
+        if not fds:
+            proc.terminate()
+        proc.wait()
+    return fds[0] if fds else None
+
+
+def _mac_diskutil(verb, dev):
+    return subprocess.run(["/usr/sbin/diskutil", verb, dev.replace("rdisk", "disk")],
+                          capture_output=True, text=True)
+
+
+def _mac_open(d):
+    """Unmount the scope disk and return a raw read/write fd on it."""
+    dev = d["dev"]
+    r = _mac_diskutil("unmountDisk", dev)
+    if r.returncode:
+        raise SystemExit(f"cannot unmount {dev}: {(r.stderr or r.stdout).strip()}")
+    try:
+        fd = os.open(dev, os.O_RDWR)
+    except PermissionError:
+        print(f"# macOS will ask for your password to open {dev}", file=sys.stderr)
+        fd = _authopen(dev, os.O_RDWR)
+        if fd is None:
+            raise SystemExit(f"Permission denied: {dev} was not authorized (password dialog cancelled, "
+                             f"or unanswered for 2 minutes). Replug the scope or rerun to be asked "
+                             f'again, or run: sudo chown "$USER" {dev}')
+    rdev = os.fstat(fd).st_rdev
+    if (os.major(rdev), os.minor(rdev)) != d["rdev"]:      # disk numbers get reused
+        os.close(fd)
+        raise SystemExit(f"refusing {dev}: it changed while being opened; try again")
+    return fd
+
+
 def find_scope_disk():
+    if IS_MAC:
+        hits = [d["dev"] for d in mac_scope_disks(_mac_disks())]
+        return hits[0] if len(hits) == 1 else (hits or None)
     hits = []
     for dev in sorted(glob.glob("/sys/block/sd*")):
         name = os.path.basename(dev)
@@ -152,6 +258,9 @@ def find_scope_disk():
 
 
 def geometry(dev):
+    if IS_MAC:
+        d = _mac_disk(dev)
+        return d["bs"], d["size"] // d["bs"], d["size"]
     name = os.path.basename(dev)
     bs = int(_read(f"/sys/block/{name}/queue/logical_block_size") or 512)
     total = int(_read(f"/sys/block/{name}/size") or 0) * 512
@@ -165,6 +274,9 @@ class Scope:
             raise SystemExit("scope disk not found; plug in & run the scope, or pass dev=/dev/sdX")
         if isinstance(dev, list):
             raise SystemExit(f"multiple candidate disks {dev}; pass dev=")
+        if IS_MAC:
+            self._init_mac(dev)
+            return
         self.dev = dev
         self.bs, amnt, total = geometry(dev)
         name = os.path.basename(dev)
@@ -202,6 +314,39 @@ class Scope:
         seq, _, _ = self._read_rsp_raw()
         self._last_seq = seq if seq is not None else 0
 
+    def _init_mac(self, dev):
+        d = _mac_disk(dev)
+        if d["id"] in _mac_refused:
+            raise SystemExit(_mac_refused[d["id"]])
+        self.dev, self.bs, self.amnt = d["dev"], d["bs"], d["size"] // d["bs"]
+        if self.amnt < 5:
+            raise SystemExit(f"{self.dev}: blockcount {self.amnt} too small")
+        self.cmd_off = (self.amnt - 3) * self.bs
+        self.rsp_off = (self.amnt - 4) * self.bs
+        self._poll = 0.004
+        self._dbuf = mmap.mmap(-1, self.bs)
+        try:
+            # rdisk I/O is uncached and synchronous: one fd serves reads and writes.
+            self._rfd = _mac_open(d)
+            # Never write before the firmware has identified itself: a scope without
+            # the control channel would store the command in its flash disk. Allow a
+            # few seconds, since the disk can enumerate before boot has finished.
+            deadline = time.monotonic() + 3
+            seq = self._read_rsp_raw()[0]
+            while seq is None and time.monotonic() < deadline:
+                time.sleep(0.2)
+                seq = self._read_rsp_raw()[0]
+            if seq is None:
+                raise SystemExit(
+                    f"{self.dev}: no control channel. Either this firmware is not flashed, or PC "
+                    f"link is OFF in the scope's settings menu. After fixing it, replug or rerun.")
+        except SystemExit as e:
+            self.close()
+            _mac_refused[d["id"]] = str(e)
+            _mac_diskutil("mountDisk", self.dev)          # leave the volume as we found it
+            raise
+        self._last_seq = seq
+
     def close(self):
         fd = getattr(self, "_rfd", None)
         if fd is not None:
@@ -217,6 +362,9 @@ class Scope:
         if len(payload) > self.bs:
             raise SystemExit("command too long for one sector")
         sector = payload + b"\0" * (self.bs - len(payload))
+        if IS_MAC:
+            os.pwrite(self._rfd, sector, self.cmd_off)
+            return
         fd = os.open(self.dev, os.O_RDWR | os.O_SYNC)
         try:
             os.lseek(fd, self.cmd_off, os.SEEK_SET); os.write(fd, sector); os.fsync(fd)

@@ -6,10 +6,12 @@ runs the host parser over them. This pins the host<->firmware contract WITHOUT a
 device or a reflash, so the CAP (G3b) parsing is verified before hardware is
 available. Run:  python3 host/test_wire.py   (exit 0 = all pass).
 """
-import sys, os
+import sys, os, plistlib
 sys.path.insert(0, os.path.dirname(__file__))
 from ds213ctl import (RSP_MAGIC, CAP_OFF, CAP_LEN, NODATA, parse_cap_response,
-                      parse_meas_response, meas_value)
+                      parse_meas_response, meas_value,
+                      parse_ioreg_disks, mac_scope_disks)
+import gui
 
 BS = 512
 PASS = FAIL = 0
@@ -95,6 +97,60 @@ def main():
             check(f"reject non-MEAS {bad!r}", False, "did not raise")
         except ValueError:
             check(f"reject non-MEAS {bad!r}", True)
+
+    # ---- macOS disk discovery (ioreg plist -> scope disk) ----
+    def ioreg(*disks):
+        return plistlib.dumps([
+            {"Device Characteristics": {"Vendor Name": v, "Product Name": m},
+             "IORegistryEntryChildren": [{"IORegistryEntryChildren": [
+                 {"BSD Name": n, "Whole": True, "Size": size, "Preferred Block Size": 4096,
+                  "Removable": rem, "BSD Major": 1, "BSD Minor": 36, "IORegistryEntryID": 7}]}]}
+            for n, v, m, size, rem in disks])
+    ssd = ("disk0", "", "APPLE SSD", 500 * 10**9, False)
+    ds213 = ("disk12", "MiniWare", "8MB_Disk", 8388608, True)
+    hits = mac_scope_disks(parse_ioreg_disks(ioreg(ssd, ds213)))
+    check("macOS: finds only the scope disk", [d["dev"] for d in hits] == ["/dev/rdisk12"], f"{hits}")
+    check("macOS: geometry + device number", hits and hits[0]["size"] // hits[0]["bs"] == 2048
+          and hits[0]["rdev"] == (1, 36))
+    check("macOS: no disks -> none", parse_ioreg_disks(b"") == [])
+    check("macOS: oversized / fixed / size-0 disks refused", mac_scope_disks(parse_ioreg_disks(ioreg(
+        ("disk5", "MiniWare", "8MB_Disk", 10**9, True), ("disk6", "MiniWare", "8MB_Disk", 8388608, False),
+        ("disk7", "MiniWare", "8MB_Disk", 0, True)))) == [])
+    two = mac_scope_disks(parse_ioreg_disks(ioreg(ds213, ("disk13",) + ds213[1:])))
+    check("macOS: two scopes -> two candidates", len(two) == 2)
+
+    # three-digit values are padded by the firmware; the unit must survive (real reply)
+    blob = b"Vpp=+240 mV Vmax=-120 mV Vavg=-1.80V Vrms=---- Frq=---- "
+    _, m = parse_meas_response(f"MEA 1 {len(blob)}", build_rsp_sector(9, "", blob))
+    check("MEAS padded unit kept", m["Vmax"] == "-120mV" and abs(meas_value(m["Vmax"]) + .12) < 1e-9)
+    check("MEAS void and plain values unchanged", m["Vavg"] == "-1.80V" and m["Vrms"] == "----")
+
+    # ---- gui.py: knobs the firmware does not report, and its limits ----
+    menu = {"RNA": 8, "CPA": 2, "OUT": 3, "FRQ": 19}
+    check("GUI volts per pixel, x1 and x10", abs(gui.volts_per_px(menu, "A") - .2) < 1e-9
+          and abs(gui.volts_per_px({"RNA": 8, "CPA": 4}, "A") - 2) < 1e-9)
+    check("GUI recovers Yn from a trace and its readings",      # live capture, 5 V/div
+          gui.estimate_yn([121, 123, NODATA], {"Vmax": "-1.60V", "Vmin": "-2.00V"}, .2) == 131)
+    check("GUI gives no Yn for a clipped trace",
+          gui.estimate_yn([0, 123], {"Vmax": "1.00V", "Vmin": "0.00V"}, .2) is None)
+    check("GUI caps FRQ before an analog waveform", gui.safe_generator(menu, "OUT", 0) == [("FRQ", 10), ("OUT", 0)]
+          and gui.safe_generator({"OUT": 0}, "FRQ", 15) == [("FRQ", 10)]
+          and gui.safe_generator(menu, "FRQ", 15) == [("FRQ", 15)])
+
+    class FakeScope:
+        def __init__(self): self.log = []
+        def trigger_level(self, ch, v): self.log.append(("VT", ch, v))
+        def set(self, it, v): self.log.append((it, v))
+    live = gui.LiveBackend.__new__(gui.LiveBackend)
+    live.menu, fake = {}, FakeScope()
+    live._io = lambda fn, default: fn(fake)
+    live.trigger("B", 124)
+    check("GUI sends the trigger level in trace units", fake.log == [("VT", "B", 124), ("V_T", 124)])
+    png = gui.lcd_png([[0x001F, 0xF800], [0x07E0, 0]])          # bottom row first, BGR565
+    import zlib
+    check("GUI LCD PNG: rows flipped, red/blue swapped",
+          zlib.decompress(png[png.index(b"IDAT") + 4:-16]) 
+          == bytes([0, 0, 255, 0, 0, 0, 0,  0, 255, 0, 0, 0, 0, 255]))
 
     print(f"\n{PASS} passed, {FAIL} failed")
     sys.exit(1 if FAIL else 0)

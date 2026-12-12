@@ -105,6 +105,13 @@ SWD-alive method if the 2-button mode ever fails.
   (large `.hex` needs the raw writer — a plain Windows file copy is renamed `.ERR`). `.ADR` files copy
   fine; `.bin` needs the raw writer too.
 
+- **The result is in the file name:** after a flash the disk remounts with `A.RDY` (accepted) or `A.ERR`
+  (rejected). The host finishing its writes proves nothing.
+- **HEX sectors must arrive in order** (seen on `DFU_V3_73C0`, 2026-12-12). Reads of the data area all
+  return the last sector received, so the bootloader appears to keep one 512-byte buffer and parse on the
+  fly. Writing through macOS's buffered `/dev/diskN` ended in `A.ERR`, with file sector 263 of 0..279
+  received last. Writing whole sectors in order to `/dev/rdiskN` gave `A.RDY`; `dfuload` now does this.
+
 ## Firmware build notes
 
 - `-Os` plus `-fno-unwind-tables` / `-fno-asynchronous-unwind-tables` keep the image small and free of

@@ -6,5 +6,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GUI="$ROOT/DS213-TRAFOIA/host/gui.py"
 PORT="${PORT:-8213}"
 echo "DS213 GUI -> http://127.0.0.1:$PORT   (Ctrl-C to stop)"
-( sleep 2; command -v xdg-open >/dev/null && xdg-open "http://127.0.0.1:$PORT" >/dev/null 2>&1 || true ) &
+OPEN="$(command -v xdg-open || command -v open || true)"     # Linux / macOS
+( sleep 2; [ -n "$OPEN" ] && "$OPEN" "http://127.0.0.1:$PORT" >/dev/null 2>&1 || true ) &
 exec python3 "$GUI" --port "$PORT" "$@"
