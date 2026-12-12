@@ -2,28 +2,28 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DS213 scope</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%233b82f6' stroke-width='2'%3E%3Cpath d='M1 9h3l3-7 4 14 3-7h3'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%238091f7' stroke-width='2'%3E%3Cpath d='M1 9h3l3-7 4 14 3-7h3'/%3E%3C/svg%3E">
 <style>
-:root, [data-theme=dark] { color-scheme:dark;
-  --accent:#3b82f6; --panel:#161b22; --surface:#21262d; --border:#30363d; --success:#22c55e;
-  --danger:#ef4444; --amber:#f59e0b; --muted:#8b949e; --canvas:#0d1117; --fg:#f0f6fc;
-  --cha:#22d3ee; --chb:#facc15; --trk3:#e07bea; --trk4:#4ade80; --plot:#07090d; --grid:#465263;
-  --axis:#5a6678; --fft:#d946ef; --on-accent:#fff; --on-fill:#000; --on-danger:#fff; --on-ch:#000; --knob:#fff; }
-[data-theme=carbon] { color-scheme:dark;
-  --accent:#f4f4f5; --panel:#0e0e10; --surface:#1c1c20; --border:#2c2c32; --success:#4ade80;
-  --danger:#ff6b6b; --amber:#ffa23a; --muted:#a1a1aa; --canvas:#000; --fg:#f4f4f5;
-  --cha:#3fd8ff; --chb:#ffe14d; --trk3:#ff8ae0; --trk4:#5dff8f; --plot:#000; --grid:#46464f;
-  --axis:#62626c; --fft:#ff6ad5; --on-accent:#09090b; --on-fill:#000; --on-danger:#000; --on-ch:#000; --knob:#a1a1aa; }
-[data-theme=datasheet] { color-scheme:light;
-  --accent:#1f5fd0; --panel:#fff; --surface:#f4f6f9; --border:#d2d9e3; --success:#10703a;
-  --danger:#c11f2c; --amber:#aa4300; --muted:#525f73; --canvas:#eef1f5; --fg:#101828;
-  --cha:#006d86; --chb:#806000; --trk3:#8a2a96; --trk4:#1d7a2a; --plot:#fff; --grid:#b4bfce;
-  --axis:#8290a5; --fft:#a31ab0; --on-accent:#fff; --on-fill:#fff; --on-danger:#fff; --on-ch:#fff; --knob:#7a869a; }
-[data-theme=frontpanel] { color-scheme:light;
-  --accent:#0a5c66; --panel:#e6e9e2; --surface:#dce0d8; --border:#b3baac; --success:#276314;
-  --danger:#a31919; --amber:#843c00; --muted:#434d45; --canvas:#d3d7cf; --fg:#171d19;
-  --cha:#0b4f9c; --chb:#6e5000; --trk3:#85198c; --trk4:#2e6a10; --plot:#eef2e6; --grid:#a5af98;
-  --axis:#747f68; --fft:#85198c; --on-accent:#fff; --on-fill:#fff; --on-danger:#fff; --on-ch:#fff; --knob:#68736a; }
+:root, [data-theme=midnight] { color-scheme:dark;
+  --accent:#8091f7; --panel:#181d2a; --surface:#242b3c; --border:#384259; --success:#36bf7a;
+  --danger:#f4707c; --amber:#eda135; --muted:#9ba7bd; --canvas:#10131d; --fg:#e9edf7;
+  --cha:#36cde6; --chb:#f4cf33; --trk3:#dc8ae4; --trk4:#66d790; --plot:#090b13; --grid:#3e4860;
+  --axis:#5e6b88; --fft:#cf68e6; --on-accent:#000; --on-fill:#000; --on-danger:#000; --on-ch:#000; --knob:#e9edf7; }
+[data-theme=ink] { color-scheme:dark;
+  --accent:#ffb454; --panel:#0b0b0d; --surface:#1a1a1e; --border:#34343b; --success:#52da86;
+  --danger:#ff7a75; --amber:#ffac3d; --muted:#adadb8; --canvas:#000; --fg:#f7f7fa;
+  --cha:#45d9fa; --chb:#ffe345; --trk3:#ff97e6; --trk4:#74f79c; --plot:#000; --grid:#43434d;
+  --axis:#686875; --fft:#f57ce0; --on-accent:#000; --on-fill:#000; --on-danger:#000; --on-ch:#000; --knob:#f7f7fa; }
+[data-theme=paper] { color-scheme:light;
+  --accent:#4152c4; --panel:#fff; --surface:#f5f4f1; --border:#d8d5cd; --success:#1a6f43;
+  --danger:#b92638; --amber:#9a4a06; --muted:#5d5a66; --canvas:#ece9e3; --fg:#1d1b26;
+  --cha:#04677f; --chb:#7a5c04; --trk3:#83308f; --trk4:#257435; --plot:#fff; --grid:#c4bfb4;
+  --axis:#928c80; --fft:#9b2aa6; --on-accent:#fff; --on-fill:#fff; --on-danger:#fff; --on-ch:#fff; --knob:#847e88; }
+[data-theme=sand] { color-scheme:light;
+  --accent:#8a3f1d; --panel:#f3ead9; --surface:#e9dec9; --border:#c9b998; --success:#2b6128;
+  --danger:#9d2222; --amber:#7d4204; --muted:#574c3c; --canvas:#e0d3bb; --fg:#231c12;
+  --cha:#14508c; --chb:#694f02; --trk3:#7a2580; --trk4:#33640f; --plot:#faf4e8; --grid:#c0b08e;
+  --axis:#8b7b5b; --fft:#7a2580; --on-accent:#fff; --on-fill:#fff; --on-danger:#fff; --on-ch:#fff; --knob:#7c6d52; }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 body { margin:0; height:100dvh; display:flex; flex-direction:column; background:var(--canvas); color:var(--fg);
@@ -474,7 +474,9 @@ let C = {}, zoom = null, dirty = false, heat = null;
 const REFS = { A:null, B:null };
 const view = () => zoom && stopped() ? zoom : [0, 1];
 function readColors() { const s = getComputedStyle(document.documentElement); for (const k of ['accent','muted','amber','plot','grid','axis','fft','on-ch','cha','chb','trk3','trk4','fg']) C[k] = s.getPropertyValue('--' + k).trim(); }
-function setTheme() { document.documentElement.dataset.theme = P.theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'datasheet' : 'dark') : P.theme; readColors(); changed(); sync(); }
+function setTheme() {
+  if (!['midnight','ink','paper','sand'].includes(P.theme)) P.theme = 'system';
+  document.documentElement.dataset.theme = P.theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'paper' : 'midnight') : P.theme; readColors(); changed(); sync(); }
 function drawSoon() { if (!dirty) { dirty = true; requestAnimationFrame(() => { dirty = false; if (META && P.tab === 'scope') { draw(); if (P.fft && !P.xy) drawFft(); } }); } }
 function fit(c) {
   const r = devicePixelRatio || 1, W = Math.round(c.clientWidth * r), H = Math.round(c.clientHeight * r);
@@ -686,7 +688,7 @@ function buildHead() {
   $('#tabs').append(...tabs.map(([id, i, t]) => h('button', { role:'radio', 'data-tab':id, onclick:() => { P.tab = id; if (id !== 'decode') stream = false; keep(); sync(); } }, icon(i), t)));
   on(() => { for (const [id] of tabs) { $('#v-' + id).hidden = P.tab !== id; $(`[data-tab=${id}]`).setAttribute('aria-checked', P.tab === id); } });
   $('#shot').append(icon('cam')); $('#shot').setAttribute('aria-label', 'Scope screen'); $('#shot').onclick = screenShot;
-  const themes = [['system','System'],['dark','Dark'],['carbon','Carbon'],['datasheet','Datasheet'],['frontpanel','Front panel']];
+  const themes = [['system','System'],['midnight','Midnight'],['ink','Ink'],['paper','Paper'],['sand','Sand']];
   $('#m-more').append(h('div', { class:'mh' }, 'On the scope'), mi('Auto set', 'Runs on the scope itself', () => action('/api/fw_autoset', 'Auto set on the scope…')),
     mi('Centre traces and cursors', 'Positions and trigger level back to the middle', () => action('/api/zero', 'Centring…')),
     mi('Calibrate offsets…', 'About 15 s, inputs disconnected', () => ask('Calibrate offsets?', 'Disconnect everything from the inputs first. This overwrites the scope’s current offset calibration and takes about 15 seconds.', 'Calibrate', () => action('/api/calibrate', 'Calibrating, about 15 s…'))),
