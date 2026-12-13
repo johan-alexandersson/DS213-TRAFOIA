@@ -210,6 +210,8 @@ def main():
                 out = {"PING": reply(n, "PONG"),
                        "GET 10": b"noise\xa5DS" + reply(n, "VAL 9 1") + reply(n, "VAL 10 6"),
                        "FRM 1": reply(n, "FRM 1 7", bytes(pay)),
+                       "STRM 1 33": message(b"F", 5, 1 | 1 << 8, bytes(pay)) + reply(n, "OK STRM 1 33")
+                                    + message(b"F", 6, 2 << 8, bytes(pay[:1536]) + bytes(384)),
                        "CAP 0": reply(n, f"CAP 0 {CAP_LEN}", track)}.get(line, reply(n, "ERR cmd"))
                 for i in range(0, len(out), 700): os.write(master, out[i:i + 700])
     threading.Thread(target=fake_scope, daemon=True).start()
@@ -219,6 +221,12 @@ def main():
     try: ser.get("CPA"); check("serial: ERR raises", False)
     except ValueError: check("serial: ERR raises", True)
     check("serial: command() returns ERR", ser.command("BOGUS") == "ERR cmd")
+    ser.stream(rate=30)
+    fr = ser.next_frame(after=1)
+    check("serial: the newest streamed frame", (fr["n"], fr["cap"], fr["stale"], fr["meas"]) == (2, 6, False, None))
+    check("serial: readings of the last frame that had them", ser.latest_meas() == f["meas"])
+    ser.ping()
+    check("serial: frames from before a reply are stale", ser.next_frame()["stale"] and ser.next_frame(2, .05) is None)
     ser.close()
     try: ser.ping(); check("serial: closed port raises", False)
     except OSError: check("serial: closed port raises", True)

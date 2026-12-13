@@ -10,18 +10,19 @@
 #include "Sys.h"
 #include "USB_lib.h"
 #include "USB_conf.h"
+#include "Control.h"
 #include "Serial.h"
 
 #define TXT_LEN 112                       /* with the header this is two whole packets */
 #define IRQ_OFF() do { NVIC_DisableIRQ(USB_LP_CAN1_RX0_IRQn); __DSB(); __ISB(); } while (0)
 #define IRQ_ON()  NVIC_EnableIRQ(USB_LP_CAN1_RX0_IRQn)
 
-enum { IDLE, REPLY };                     /* what is being sent */
+enum { IDLE, REPLY, FRAME };                     /* what is being sent */
 
-static u32 hdr[(16 + TXT_LEN) / 4];
+static u32 hdr[(16 + TXT_LEN) / 4], frm[(16 + FRM_LEN) / 4];
 static const u8 *tP, *tP2; static u32 tN, tN2; static u8 tZlp;   /* message being sent: two parts */
-static volatile u8 tx, isOpen, lineReady, rxHeld;
-static u32 txSince;
+static volatile u8 tx, isOpen, lineReady, rxHeld, streamOn;
+static u32 txSince, gapMin, due, lastT, lastSeq, lastMeas, frames;
 static u16 rxBuf[32]; static u8 rxN, rxPos, lineN;
 static char line[64];
 static u8 coding[8] = {0x00, 0xC2, 0x01, 0x00, 0, 0, 8, 0};      /* 115200 8N1; has no effect */
@@ -61,7 +62,7 @@ void EP3_OUT_Callback(void)
 }
 void SerialUsbReset(void)
 {
-  isOpen = lineReady = rxHeld = 0; rxN = rxPos = lineN = 0; tN = tN2 = 0; tZlp = 0; tx = IDLE;
+  isOpen = lineReady = rxHeld = streamOn = 0; rxN = rxPos = lineN = 0; tN = tN2 = 0; tZlp = 0; tx = IDLE;
   SetEPType(ENDP3, EP_BULK);
   SetEPTxAddr(ENDP3, ENDP3_TXADDR); SetEPTxStatus(ENDP3, EP_TX_NAK);
   SetEPRxAddr(ENDP3, ENDP3_RXADDR); SetEPRxCount(ENDP3, 64); SetEPRxStatus(ENDP3, EP_RX_VALID);
@@ -71,7 +72,7 @@ void SerialUsbReset(void)
 void SerialOpen(u8 On)
 {
   if (On == isOpen) return;
-  isOpen = On; lineN = 0; TxAbort();
+  isOpen = On; streamOn = 0; lineN = 0; TxAbort();
 }
 u8 *SerialLineCoding(u16 Length)
 {
@@ -103,11 +104,34 @@ void SerialPoll(void)
 const char *SerialLine(void) { return lineReady && tx == IDLE ? line : 0; }
 void SerialLineDone(void)    { if (!lineReady) return; IRQ_OFF(); lineReady = 0; RxPump(); IRQ_ON(); }
 int  SerialReplyBusy(void)   { return tx == REPLY; }
+static void Head(u32 *h, u8 type, u32 len, u32 number, u32 extra)
+{
+  h[0] = 0x5344A5u | (u32)type << 24; h[1] = len; h[2] = number; h[3] = extra;
+}
 void SerialReply(const char *Txt, u32 Seq, const u8 *Ext, u32 Len)
 {
   memset(hdr, 0, sizeof hdr);
-  hdr[0] = 0x5344A5u | (u32)'R' << 24; hdr[1] = TXT_LEN + Len; hdr[2] = Seq;
+  Head(hdr, 'R', TXT_LEN + Len, Seq, 0);
   strncpy((char *)&hdr[4], Txt, TXT_LEN - 1);
   Send(REPLY, hdr, sizeof hdr, Ext, Len);
+}
+void SerialStreamSet(u8 On, u32 GapMs)
+{
+  if (GapMs > 1000) GapMs = 1000;
+  gapMin = GapMs * MS; due = lastT = CLOCK(); lastMeas = lastT - 1000 * MS; lastSeq = CapSeq - 1; frames = 0;
+  streamOn = On;
+}
+void SerialStream(void)
+{
+  u32 now = CLOCK(), meas;
+  if (!streamOn || tx != IDLE || lineReady || !Pop[SPCL].Val) return;       /* commands go first */
+  if (CapSeq == lastSeq) { if (now - lastT < 100 * MS) return; }            /* nothing new: 10 a second, for the settings */
+  else if ((s32)(now - due) < 0) return;
+  due += gapMin; if ((s32)(now - due) > 0) due = now;                       /* keep the average pace, do not catch up */
+  lastT = now; lastSeq = CapSeq;
+  meas = now - lastMeas > 450 * MS; if (meas) lastMeas = now;
+  Head(frm, 'F', FRM_LEN, lastSeq, meas | ++frames << 8);
+  FrameFill((u8 *)&frm[4], meas);
+  Send(FRAME, frm, sizeof frm, 0, 0);
 }
 /********************************* END OF FILE ********************************/

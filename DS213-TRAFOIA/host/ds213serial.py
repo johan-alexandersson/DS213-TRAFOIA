@@ -3,6 +3,8 @@
 SerialScope has the same methods as ds213ctl.Scope, but opening it needs no password on
 macOS and leaves the USB disk mounted. One program at a time can hold the port. Use
 ds213ctl.open_scope(), which picks the port when the firmware has one.
+
+The scope can also send every capture unasked: stream(), then next_frame().
 """
 import fcntl
 import os
@@ -13,7 +15,7 @@ import threading
 import time
 import tty
 
-from ds213ctl import CAP_OFF, Scope
+from ds213ctl import CAP_OFF, Scope, parse_frame
 
 MAGIC = b"\xa5DS"              # every message: magic, type, u32 length, number, extra
 HEADER = 16
@@ -28,6 +30,8 @@ class SerialScope(Scope):
         self._cv = threading.Condition()             # guards everything the reader fills in
         self._command_lock = threading.Lock()        # one command at a time
         self._replies, self._error = [], None
+        self._frame, self._meas = None, None         # newest frame; newest one with readings
+        self._frames = self._stale = 0               # frames received; those up to the last reply
         self.damaged = 0                             # bytes skipped to find a message start
         fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         try:
@@ -98,8 +102,15 @@ class SerialScope(Scope):
 
     def _on_reply(self, number, extra, body):
         self._replies.append((number, body))
+        self._stale = self._frames
 
-    _KINDS = {"R": _on_reply}                        # message type -> handler, called with _cv held
+    def _on_frame(self, number, extra, body):
+        self._frames += 1
+        self._frame = (self._frames, number, extra & 1, body)
+        if extra & 1:
+            self._meas = self._frame
+
+    _KINDS = {"R": _on_reply, "F": _on_frame}                        # message type -> handler, called with _cv held
 
     # -- commands: one line out, one reply back -------------------------------- #
     def _write_cmd(self, text):
@@ -137,6 +148,40 @@ class SerialScope(Scope):
 
     def command(self, text, timeout=1.5):
         return self._ask(text, lambda t: True, timeout)[0]
+
+    # -- the stream ---------------------------------------------------------- #
+    def stream(self, on=True, rate=0):
+        """Let the scope send captures by itself, at most `rate` a second (0 = every one).
+        Raises ValueError on firmware without it."""
+        gap = round(1000 / rate) if rate else 0
+        self._exchange(f"STRM {int(on)} {gap}", "OK", args=["STRM", int(on)])
+
+    @staticmethod
+    def _parse(frame):
+        n, number, meas, body = frame
+        return {**parse_frame(f"FRM {meas} {number}", bytes(CAP_OFF) + body), "n": n}
+
+    def next_frame(self, after=0, timeout=0.3):
+        """The newest frame, as Scope.frame() returns it, once one numbered above `after`
+        has come in; None on timeout. Extra keys: "n", the number to pass as `after` next
+        time, and "stale", True if it was sent before the last command took effect.
+        With nothing new to show, a frame still comes about ten times a second."""
+        deadline = time.monotonic() + timeout
+        with self._cv:
+            while not self._frame or self._frame[0] <= after:
+                if self._error:
+                    raise OSError(self._error)
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                self._cv.wait(left)
+            frame, stale = self._frame, self._frame[0] <= self._stale
+        return {**self._parse(frame), "stale": stale}
+
+    def latest_meas(self):
+        """Readings of both channels, sent along about twice a second; None before the first."""
+        frame = self._meas
+        return self._parse(frame)["meas"] if frame else None
 
     def close(self):
         fd, self.fd = getattr(self, "fd", None), None

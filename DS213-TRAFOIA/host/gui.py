@@ -12,9 +12,9 @@ Flask / numpy, so it runs anywhere Python does.
   python3 gui.py --synthetic     # no hardware: a moving fake signal, for UI work
   python3 gui.py --port 9000 --dev /dev/sdb --host 0.0.0.0
 
-Then open http://127.0.0.1:8213 . Traces and settings come in one exchange (FRM), up to
-FRAME_RATE times a second, with the measurements about twice a second. Older firmware
-needs one command for each, so the page is slower there.
+Then open http://127.0.0.1:8213 . Over the serial port the scope sends every capture with
+its settings by itself. Over the USB disk they come in one exchange (FRM), up to FRAME_RATE
+times a second. Older firmware needs one command for each, so the page is slower there.
 The page is gui_page.html.
 Pairs with ds213ctl.py (CLI / API) and screenshot.py (static PNG of the same data).
 """
@@ -42,7 +42,7 @@ CONTROL_ITEMS = ["CPA", "RNA", "CPB", "RNB", "TIM", "TRG", "SYN", "V_T",
                  "OUT", "FRQ", "T3S", "T4S", "TM1", "TM2", "VM1", "VM2", "RUN",
                  "T_0", "XNP"]
 MEAS_ORDER = ["Frq", "Cyc", "Vpp", "Vmax", "Vmin", "Vavg", "Vrms", "Duty", "TwH", "TwL"]
-FRAME_RATE = 30                  # faster than this slows the scope's own screen
+FRAME_RATE = 30                  # over the disk, asking faster slows the scope's own screen
 ANALOG_OUT = (0, 1, 2, 6)        # SINE TRIAN SAW NOISE: DAC path
 ANALOG_FRQ_MAX = 10              # 20KHz; the firmware's DAC frequency table ends here
 
@@ -161,6 +161,8 @@ class LiveBackend:
         self._frm = None                     # None=unknown, True/False=FRM support
         self._meas, self._meas_at = None, 0.0    # readings that came with a frame
         self._frame_at = self._frame_due = 0.0
+        self._streaming, self._seen = False, {}  # the scope sends frames; last one per reader
+        self._shown = None
         self._reboot_until = 0.0             # don't touch the block device until this time
         self.conn = {"state": "connecting", "dev": None, "msg": ""}
         self._connect()                      # best-effort; never fatal at startup
@@ -195,6 +197,17 @@ class LiveBackend:
             self.scope = sc
             self._frm = None
             self._frame_at = 0.0
+            self._seen, self._shown = {}, None
+            self._streaming = False
+            try:
+                if hasattr(sc, "stream"):
+                    sc.stream()
+                    self._streaming = True
+            except (TimeoutError, ValueError):
+                pass                         # serial port, but no stream: ask for frames
+            except OSError as e:             # unplugged again
+                sc.close(); self.scope = None; last = str(e)
+                continue
             self._capa = None                # re-probe CAPA on the fresh device
             self.conn = {"state": "live", "dev": sc.dev, "msg": ""}
             return True
@@ -268,16 +281,41 @@ class LiveBackend:
 
     def _take_frame(self, f):
         """Keep the settings and readings of a frame; returns the tracks to show."""
+        if not f.get("stale"):
+            self._take_settings(f)
+        self.conn.update(cap=f["cap"], lcd=f["lcd"])
+        return {nm: f["tracks"][nm] for nm in self._track_names()}
+
+    def _take_settings(self, f):
         self._frame_at = time.monotonic()
         self.menu.update(f["menu"])
         self.ypos = {"A": f["yn"][0], "B": f["yn"][1]}
         self.trig_src = "B" if f["src"]["V_T"] == 1 else "A"
         if f["meas"]:
             self._meas, self._meas_at = f["meas"], self._frame_at
-        self.conn.update(cap=f["cap"], lcd=f["lcd"])
-        return {nm: f["tracks"][nm] for nm in self._track_names()}
 
-    def read_traces(self):
+    def _read_stream(self, sc, reader):
+        """The next frame the scope sends. Does not take the lock, so commands get in."""
+        try:
+            f = sc.next_frame(after=self._seen.get(reader, 0))
+        except OSError as e:
+            with self.lock:
+                if self.scope is sc:
+                    self._drop(e)
+            return {nm: [] for nm in self._track_names()}
+        if f:
+            self._seen[reader] = f["n"]
+            self._shown = f["tracks"]
+            self._meas = sc.latest_meas()
+            return self._take_frame(f)
+        shown = self._shown or {}                # busy with a long command: keep the picture
+        return {nm: shown.get(nm, []) for nm in self._track_names()}
+
+    def read_traces(self, reader="page"):
+        """One trace frame. Each `reader` gets every streamed frame for itself."""
+        sc = self.scope
+        if sc and self._streaming:
+            return self._read_stream(sc, reader)
         names = self._track_names()
         if self._frm:                            # outside the lock, so commands get in
             time.sleep(max(0.0, min(self._frame_due - time.monotonic(), 0.1)))
@@ -588,7 +626,7 @@ class SyntheticBackend:
             prev = v
         return random.uniform(0, period)
 
-    def read_traces(self):
+    def read_traces(self, reader="page"):
         if self.frame and not self.menu["RUN"]:
             return self.frame
         dt = tim_seconds(VALUES["TIM"][self.menu["TIM"]]) / PX_PER_DIV_X
@@ -752,7 +790,7 @@ class Recorder:
                     self.active = False
                     break
             t = time.monotonic() - self.t_start
-            tracks = self.backend.read_traces()      # ~100 ms on real hardware
+            tracks = self.backend.read_traces("recorder")
             menu = getattr(self.backend, "menu", {})
             yp = getattr(self.backend, "ypos", {"A": 100, "B": 100})
             with self.lock:

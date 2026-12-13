@@ -12,7 +12,9 @@
 #define __CONTROL_H
 
   void PollControl(void);                    // call once per main-loop iteration
-  void PollFrame(void);                       // answers FRM; safe to call during the redraw
+  #define FRM_LEN 1920                       // bytes FrameFill() writes
+  void FrameFill(u8 *d, int meas);            // one screen for the PC, see Control.c
+  void PollFrame(void);                       // answers FRM, feeds the stream; safe during the redraw
   void AutoSave(void);                        // debounced persist of last-used settings
 
   // MSD hooks (AppDisk.c). Return 1 if the sector access was a control command/

@@ -100,6 +100,9 @@ Command set:
   `Yn`/`Vt`, a capture number, the LCD redraw rate and (with `meas`=1) the `MEAS` text of A and B. Also answered
   twice inside each redraw (`PollFrame()` from `Draw.c`), so it must only read state. `Scope.frame()`; layout at
   the top of `Control.c`. The GUI falls back to `CAPA` + `GET` + `MEAS` on older firmware.
+- `STRM <on> <ms>` — serial port only: every new capture is sent unasked as an `F` message (the `FRM` payload), at
+  most one per `<ms>` (0 = all), and ten a second when nothing is new. Sent from `DispSync()` before the draw and
+  from `PollFrame()`; commands go first. `SerialScope.stream()`/`next_frame()`; the GUI uses it.
 - `MEAS <ch>` — on-screen auto-measurements (Vpp/Vmax/Vmin/Vavg/Vrms + Frq/Cyc/Duty/TwH/TwL).
 - `Vt[ch]`, `Yn[ch]` and `Track[]` share one 0..200 bottom-up scale: trigger volts = `(Vt - Yn) / 25 * V/div`.
   `FRM` reports both. On older firmware neither can be read back, and `gui.estimate_yn()` recovers `Yn` from a trace and its Vmax/Vmin.

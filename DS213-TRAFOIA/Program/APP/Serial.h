@@ -4,11 +4,12 @@
   Commands: one ASCII line each, the same verbs as the disk channel (Control.c).
   Messages to the PC: a 16-byte header, then the body.
      bytes 0..2   A5 'D' 'S'
-     byte  3      type: 'R' reply
+     byte  3      type: 'R' reply, 'F' frame
      bytes 4..7   u32 length of the body
-     bytes 8..11  u32 number   ('R': response sequence)
-     bytes 12..15 u32 extra    ('R': 0)
+     bytes 8..11  u32 number   ('R': response sequence, 'F': captures completed)
+     bytes 12..15 u32 extra    ('R': 0, 'F': bit 0 measurements included, bits 8.. frame count)
   'R' body: 112 bytes of result text (NUL-padded), then the extended payload.
+  'F' body: the payload of an FRM response. Sent unasked after STRM 1 (Control.c).
 
   NOTE: include AFTER "Sys.h".
 *******************************************************************************/
@@ -30,6 +31,8 @@
   void SerialLineDone(void);                 // ready for the next command
   int  SerialReplyBusy(void);                // the payload buffer is still being sent
   void SerialReply(const char *Txt, u32 Seq, const u8 *Ext, u32 Len);
+  void SerialStreamSet(u8 On, u32 GapMs);    // send captures unasked, at most one per GapMs
+  void SerialStream(void);                   // sends the newest capture if it is time
 
 #endif
 /********************************* END OF FILE ********************************/

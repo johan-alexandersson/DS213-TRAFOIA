@@ -27,6 +27,8 @@
                        tracks, every Menu[] value, positions, trigger levels, and with
                        <meas>=1 the measurements of A and B. Also answered part-way
                        through a redraw, so it waits less than the other commands.
+     STRM <on> <ms>    serial port only: send every new capture without being asked, at
+                       most one per <ms> (0 = no limit). Ends when the port closes.
      SCRN              probe: read 16 LCD GRAM pixels back via LCD_RdBlock/RdPxl
                        and return them as ASCII hex. A unit that doesn't route the
                        LCD RD strobe returns all 0000/FFFF -> a true device-screen
@@ -100,7 +102,6 @@
 #define CMD_MAX      64
 #define CAP_LEN      360          /* X_SIZE: one full on-screen channel trace   */
 #define CAP_OFF      128          /* byte offset of ext payload in the rsp sector*/
-#define FRM_LEN      1920         /* FRM payload                                */
 #define EXT_MAX      3200         /* >= 4*CAP_LEN, and ~4 LCD rows for SROW       */
 
 extern vu16 Sec_Cnt;
@@ -269,7 +270,7 @@ static void AutoSet(void);              /* defined below: one-button auto V/div+
 static void ResetChannels(void);        /* defined below: zero all traces + cursors          */
 
 /* Everything a GUI needs for one screen; layout at the top of this file. */
-static void FrameFill(u8 *d, int meas)
+void FrameFill(u8 *d, int meas)
 {
   u32 i, t;
   for (i = 0; i < CAP_LEN; i++)
@@ -295,6 +296,7 @@ void PollFrame(void)
   if (gCmdReady && Pop[SPCL].Val && !SerialReplyBusy() && memcmp((const char *)gCmdBuf, "FRM", 3) == 0) {
     FrameReply((const char *)gCmdBuf); gCmdReady = 0;
   }
+  SerialStream();
 }
 
 static void ApplyCommand(const char *cmd)
@@ -489,6 +491,10 @@ static void ApplyCommand(const char *cmd)
     /* ZERO -- all traces + cursors back to screen centre (Menu long-press). */
     ResetChannels();
     SetRsp("OK ZERO");
+  } else if (memcmp(cmd, "STRM", 4) == 0) {
+    const char *p = cmd + 4; int on = ParseInt(&p), ms = ParseInt(&p);
+    SerialStreamSet(on == 1, ms > 0 ? (u32)ms : 0);
+    snprintf(rsp, sizeof rsp, "OK STRM %d %d", on == 1, ms > 0 ? ms : 0); SetRsp(rsp);
   } else if (memcmp(cmd, "FRM", 3) == 0) {
     FrameReply(cmd);
   } else if (cmd[0] == 'P' && cmd[1] == 'I' && cmd[2] == 'N' && cmd[3] == 'G') {

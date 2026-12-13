@@ -4,6 +4,7 @@
 #include "Process.h"
 #include "DS213Bios.h"
 #include "Sys.h"
+#include "Serial.h"                                // project: SerialStream
 
 u8   WaveFormExtract(u16 Xposi);
 u8   EffectiveMeasur(u8 CHn, u8 MaxV, u8 MinV);
@@ -148,6 +149,7 @@ void DispSync(void)
   if(ScrnF && TrackFull && Run) CapSeq++;             // project: a new capture is complete
   u8 Early = ScrnF && Menu[SYN].Val != SLOW;          // project: sample during the redraw (SLOW clears the trace)
   if(Early) CaptureDone();
+  SerialStream();                                     // project: send the capture before drawing it
   DisplayWaveForm();                                  // ��ʾ��ȡ�Ĳ���
   if(ScrnF && !Early) CaptureDone();
 }

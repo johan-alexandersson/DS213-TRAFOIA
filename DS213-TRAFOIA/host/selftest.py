@@ -82,6 +82,23 @@ def main():
     except Exception as e:
         check("FRM", False, repr(e))
 
+    # 7c. captures sent unasked (STRM). Serial port only.
+    if hasattr(sc, "stream"):
+        try:
+            sc.stream(); n = 0; caps = []
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 2:
+                fr = sc.next_frame(after=n, timeout=1)
+                n = fr["n"]; caps.append(fr["cap"])
+                if len(caps) == 10: check("GET while streaming", sc.get("TIM") == fr["menu"]["TIM"])
+            rate = (len(set(caps)) - 1) / 2
+            check("stream: new captures arrive", rate > 10, f"{rate:.0f}/s, LCD {fr['lcd']}/s")
+            check("stream: nothing damaged", sc.damaged == 0, f"{sc.damaged} bytes")
+            sc.stream(False); time.sleep(0.1); n = sc.next_frame()["n"]
+            check("stream stops", sc.next_frame(after=n, timeout=0.5) is None)
+        except Exception as e:
+            check("stream", False, repr(e))
+
     # 8. capture (G3b) - waveform export. Skips cleanly on pre-G3b firmware.
     try:
         samples = sc.capture("CHA")
