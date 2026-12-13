@@ -55,7 +55,7 @@ python3 DS213-TRAFOIA/host/ds213ctl.py screenshot -o s.png    # render the scope
 python3 DS213-TRAFOIA/host/ds213ctl.py devshot -o lcd.png     # TRUE LCD-GRAM device screenshot
 python3 DS213-TRAFOIA/host/gui.py                        # browser scope -> :8213 (stdlib only)
 python3 DS213-TRAFOIA/host/selftest.py                   # ~75 live assertions on HW, exit 0/1
-python3 DS213-TRAFOIA/host/test_wire.py                  # 40 device-free assertions
+python3 DS213-TRAFOIA/host/test_wire.py                  # device-free assertions
 ```
 
 - **No sudo** once `DS213-TRAFOIA/host/99-ds213.rules` is installed (udev rw on `0483:5720`).
@@ -87,9 +87,13 @@ Command set:
 - `CAP <trk>` — one waveform snapshot (360 samples); `CAPA` — all 4 tracks in one reply (~10 Hz GUI).
   `Track[]` Y-pixels run **0=bottom .. 200=top** (high voltage = large value), so the host renderers
   (`gui.py` canvas, `screenshot.py`) plot `Y_SIZE - sample` to match the physical screen right-side-up.
+- `FRM <meas>` — everything a GUI needs for one screen in **one** reply: all tracks, every `Menu[]` value,
+  `Yn`/`Vt`, a capture number, the LCD redraw rate and (with `meas`=1) the `MEAS` text of A and B. Also answered
+  twice inside each redraw (`PollFrame()` from `Draw.c`), so it must only read state. `Scope.frame()`; layout at
+  the top of `Control.c`. The GUI falls back to `CAPA` + `GET` + `MEAS` on older firmware.
 - `MEAS <ch>` — on-screen auto-measurements (Vpp/Vmax/Vmin/Vavg/Vrms + Frq/Cyc/Duty/TwH/TwL).
 - `Vt[ch]`, `Yn[ch]` and `Track[]` share one 0..200 bottom-up scale: trigger volts = `(Vt - Yn) / 25 * V/div`.
-  Neither array can be read back; `gui.estimate_yn()` recovers `Yn` from a trace and its Vmax/Vmin.
+  `FRM` reports both. On older firmware neither can be read back, and `gui.estimate_yn()` recovers `Yn` from a trace and its Vmax/Vmin.
 - `YN <ch> <val>` / `VT <ch> <val>` — vertical position `Yn[ch]` / trigger level `Vt[ch]`; `VT` also
   selects that channel as the single trigger source `Menu[V_T].Src` (the scope triggers on one channel
   at a time). These drive side-array knobs the factory UI keeps outside `Menu[]`, so they are **not**
@@ -150,6 +154,9 @@ and every reply is matched to its command (verb+args+seq) — a 2-ch GUI frame i
   uncalibrated, so the trace baseline jumped when V/div changed. The licence gate is removed: K4+K3 now
   always runs `Correction()`. Also exposed over the control channel (`CAL`) / `scope_calibrate` MCP tool.
   (`Menu[CAL]` remains the *manual* per-range offset trim — encoder adjusts `Diff[Track][Range]`.)
+- **The sampler restarts before the LCD redraw**, not after it (`DispSync()`/`CaptureDone()` in `Process.c`), so
+  nearly every redraw shows a new capture. The FPGA's min/max/average belong to the *next* capture from then on:
+  read `MaxA`/`MinA`/`AvgAB[]`, not `FPGA_ByteRd(.., VMAX)`. `SLOW` mode keeps the OEM order. `CapSeq` counts captures.
 - Default speaker volume 10%. Migration uses an `APP_VER` byte in the PRM so calibration is preserved
   (no `PARAM_VER` bump).
 - **10x probe attenuation** (OEM V1.26/V1.27 changelog): the per-channel coupling item (`CPA`/`CPB`)

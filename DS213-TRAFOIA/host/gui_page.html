@@ -713,6 +713,7 @@ function takeSide(r, since) {
   if (r.trig_src && fresh('trig', since)) TRIG.src = r.trig_src;
 }
 async function readMenu() { const t = performance.now(); takeMenu(await getJSON('/api/menu'), t); sync(); }
+const soon = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });   // browsers stretch short timers
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function loop() {
   let wasUp = true;
@@ -723,7 +724,7 @@ async function loop() {
       if (P.tab === 'scope') {
         const r = await getJSON('/api/traces'); CONN = r.conn; takeSide(r, t0);
         if (!pausePoll) { LASTTRACKS = r.tracks; addHeat(r.tracks); }
-        integrity(r.integrity); frames.push(t0); while (frames[0] < t0 - 3000) frames.shift();
+        integrity(r.integrity); if (CONN.cap == null || CONN.cap !== frames.cap) frames.push(t0); frames.cap = CONN.cap; while (frames[0] < t0 - 3000) frames.shift();
         if (t0 - measAt > 500 && CONN.state !== 'disconnected' && CONN.state !== 'rebooting') { measAt = t0; const m = await getJSON('/api/meas'); MEAS = m.meas; takeSide(m, t0); addStats(); }
       }
       const up = !['disconnected','rebooting','connecting'].includes(CONN?.state);
@@ -733,9 +734,9 @@ async function loop() {
       const s = CONN?.state;
       setStatus(s === 'synthetic' ? 'Synthetic signal' : s === 'rebooting' ? 'Restarting…' : s === 'disconnected' ? 'Not connected, searching…' : 'Connected', s === 'disconnected' ? 'err' : s === 'rebooting' ? 'busy' : 'live');
       $('#status').title = CONN?.msg || '';
-      $('#fps').textContent = up && P.tab === 'scope' && frames.length > 1 ? `${((frames.length - 1) / (frames.at(-1) - frames[0]) * 1000).toFixed(1)} frames/s` : '';
+      $('#fps').textContent = up && P.tab === 'scope' && frames.length > 1 ? `${((frames.length - 1) / (frames.at(-1) - frames[0]) * 1000).toFixed(1)} ${CONN.cap == null ? 'frames' : 'captures'}/s${CONN.lcd ? ` · scope screen ${CONN.lcd}/s` : ''}` : '';
     } catch (e) { setStatus('GUI server not answering', 'err'); wait = 1500; }
-    sync(); await sleep(Math.max(10, wait - (performance.now() - t0)));
+    sync(); const left = wait - (performance.now() - t0); await (left > 4 || CONN?.cap == null ? sleep(Math.max(10, left)) : soon());
   }
 }
 function integrity(i) {

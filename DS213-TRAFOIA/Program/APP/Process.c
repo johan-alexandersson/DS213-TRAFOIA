@@ -12,6 +12,9 @@ void TimeMeasur(uimenu *MeterT);
 u8   Recod[4*X_SIZE+1];        // ���μ�¼�����������ļ�����������ͬʱд�룩
 u8   Trigg = 0, ScrnF = 0;
 u16  RmsA, RmsB, MaxA, MaxB, MinA, MinB;
+u16  AvgAB[2];                 // project: average level of A and B, kept with the capture
+u32  CapSeq;                   // project: captures completed
+static u8 TrackFull;           // project: WaveFormExtract() filled the whole trace
 u16  MeasT[4][6];
 
 /*******************************************************************************
@@ -95,6 +98,22 @@ u8 EffectiveMeasur(u8 CHn, u8 MaxV, u8 MinV)
   return Rms;
 }
 /*******************************************************************************
+  project: keep the readings of a completed capture and start the next one
+*******************************************************************************/
+static void CaptureDone(void)
+{
+    AvgAB[0] = FPGA_ByteRd(A_C_CH, VAVG), AvgAB[1] = FPGA_ByteRd(B_D_CH, VAVG);
+    MaxA = FPGA_ByteRd(A_C_CH, VMAX), MinA = FPGA_ByteRd(A_C_CH, VMIN);
+    MaxB = FPGA_ByteRd(B_D_CH, VMAX), MinB = FPGA_ByteRd(B_D_CH, VMIN);
+    if(Menu[VM1].Val == RMS || Menu[VM2].Val == RMS){
+      RmsA = EffectiveMeasur(TRCK1, MaxA, MinA);      // ��Чֵ����
+      RmsB = EffectiveMeasur(TRCK2, MaxB, MinB);
+    }
+    TimeMeasur(&Menu[TM1]), TimeMeasur(&Menu[TM2]);   // �ź�ʱ���������
+    if(Menu[SYN].Val != SNGL) SmplStart();            // ��ʾ���������¿�ʼ����
+    if(Menu[SYN].Val == SLOW) TrackClr();             // ��ʾ������������ι켣
+}
+/*******************************************************************************
   ��ʾͬ������
 *******************************************************************************/
 void DispSync(void)
@@ -105,6 +124,7 @@ void DispSync(void)
   if(Status & TRIGG) Trigg = 1;
   if(Status & SCRNF) ScrnF = 1;
   
+  u8 Run = Menu[RUN].Val != HOLD; TrackFull = 0;      // project: SNGL sets HOLD below
   switch(Menu[SYN].Val){
     case AUTO:                                        // AUTO Mode 
       if(Trigg || ScrnF) WaveFormExtract(ViewPosi);   // ��ָ������λ�ÿ�ʼ��ȡ
@@ -125,18 +145,11 @@ void DispSync(void)
       WaveFormExtract(0);                             // ��ͷ��ʼ��ȡ
     break;
   }
+  if(ScrnF && TrackFull && Run) CapSeq++;             // project: a new capture is complete
+  u8 Early = ScrnF && Menu[SYN].Val != SLOW;          // project: sample during the redraw (SLOW clears the trace)
+  if(Early) CaptureDone();
   DisplayWaveForm();                                  // ��ʾ��ȡ�Ĳ���
-  if(ScrnF){
-    MaxA = FPGA_ByteRd(A_C_CH, VMAX), MinA = FPGA_ByteRd(A_C_CH, VMIN);
-    MaxB = FPGA_ByteRd(B_D_CH, VMAX), MinB = FPGA_ByteRd(B_D_CH, VMIN);
-    if(Menu[VM1].Val == RMS || Menu[VM2].Val == RMS){
-      RmsA = EffectiveMeasur(TRCK1, MaxA, MinA);      // ��Чֵ����
-      RmsB = EffectiveMeasur(TRCK2, MaxB, MinB);
-    }
-    TimeMeasur(&Menu[TM1]), TimeMeasur(&Menu[TM2]);   // �ź�ʱ���������
-    if(Menu[SYN].Val != SNGL) SmplStart();            // ��ʾ���������¿�ʼ����
-    if(Menu[SYN].Val == SLOW) TrackClr();             // ��ʾ������������ι켣
-  }
+  if(ScrnF && !Early) CaptureDone();
 }
 /*******************************************************************************
   ��ʾ������ȡ���ֵ
@@ -212,7 +225,7 @@ u8 WaveFormExtract(u16 Xposi)
         InstC = LastC+DiffC*k/1024, *p++ = InstC; 
         InstD = LastD+DiffD*k/1024, *p++ = InstD; 
         k += Intrp;
-        if(++x == X_SIZE) return Status;//SCRNF;
+        if(++x == X_SIZE){ TrackFull = 1; return Status; }//SCRNF;
       }
       k -= 1024; 
       LastA = CurrA, LastB = CurrB, LastC = CurrC, LastD = CurrD;

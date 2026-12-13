@@ -76,6 +76,7 @@ BLKFLSBUF = 0x1261
 MAX_DISK_BYTES = 64 * 1024 * 1024
 CAP_OFF = 128          # byte offset of the CAP binary payload in the rsp sector
 CAP_LEN = 360          # X_SIZE: one full on-screen channel trace
+FRM_LEN = 1920         # payload of an FRM response
 NODATA  = 255          # Track[] sentinel: 0xFF = no sample at this column
 TRACKS  = {"CHA": 0, "CHB": 1, "TRK3": 2, "TRK4": 3}  # CAP trk index -> name
 
@@ -120,6 +121,29 @@ def parse_meas_response(text, data):
         elif k:
             meas[k] += tok          # three-digit values are padded: "Vavg=-240 mV"
     return ch, meas
+
+
+def parse_frame(text, data):
+    """Pure parser for an FRM response: everything a GUI needs for one screen.
+
+    Returns {"cap": captures completed so far, "lcd": redraws per second of the scope's
+    screen, "tracks", "menu", "src", "yn", "vt", "meas"}. menu and src are keyed by item;
+    yn and vt are lists of four; meas is {"A":..., "B":...}, or None if not asked for."""
+    parts = text.split()
+    if len(parts) != 3 or parts[0] != "FRM":
+        raise ValueError(f"not an FRM response: {text!r}")
+    p = data[CAP_OFF:CAP_OFF + FRM_LEN]
+    if len(p) < FRM_LEN:
+        raise ValueError(f"FRM payload is {len(p)} bytes, expected {FRM_LEN}")
+
+    def meas(ch, off):
+        return parse_meas_response(f"MEA {ch} 192", bytes(CAP_OFF) + p[off:off + 192])[1]
+    return {"cap": int(parts[2]), "lcd": p[1526],
+            "tracks": {n: list(p[i * CAP_LEN:(i + 1) * CAP_LEN]) for n, i in TRACKS.items()},
+            "menu": {n: p[1440 + 2 * i] | p[1441 + 2 * i] << 8 for n, i in ITEMS.items()},
+            "src": {n: p[1492 + i] for n, i in ITEMS.items()},
+            "yn": list(p[1518:1522]), "vt": list(p[1522:1526]),
+            "meas": {"A": meas(0, 1536), "B": meas(1, 1728)} if parts[1] == "1" else None}
 
 
 def meas_value(s):
@@ -415,14 +439,16 @@ class Scope:
             return True
         return parts[1:1 + len(args)] == [str(a) for a in args]
 
-    def _exchange(self, text, verb, args=None, timeout=1.5, parse=None):
+    def _exchange(self, text, verb, args=None, timeout=1.5, parse=None, first=0.0):
         """Send `text`, return the matching response. A reply is accepted only when
         BOTH the sequence has advanced AND the response verb (+ echoed args) match
         the command we sent -- so a stale or mismatched sector is never mistaken for
         our answer. `parse(txt, data)` post-processes; default returns the text.
+        `first` = seconds to wait before looking for the reply: every look costs a USB read.
         Raises ValueError on an ERR reply, TimeoutError if nothing valid arrives."""
         base = self._last_seq
         self._write_cmd(text)
+        time.sleep(first)
         deadline = time.monotonic() + timeout
         resend_at = time.monotonic() + 0.25       # the USB MSD write is occasionally
         while time.monotonic() < deadline:        # coalesced away; re-issue until heard
@@ -495,6 +521,13 @@ class Scope:
             return {names[i]: flat[i * CAP_LEN:(i + 1) * CAP_LEN]
                     for i in range(ln // CAP_LEN)}
         return self._exchange("CAPA", "CPA", args=[4], timeout=timeout, parse=parse)
+
+    def frame(self, meas=False, first=0.008):
+        """Traces, settings, positions, a capture number and, with meas=True, the
+        measurements of both channels in ONE exchange; see parse_frame(). Raises
+        ValueError on firmware without FRM."""
+        return self._exchange(f"FRM {int(meas)}", "FRM", args=[int(meas)],
+                              parse=parse_frame, first=first)
 
     def screen_probe(self, timeout=2.0):
         """Probe whether the device's LCD GRAM can be read back (SCRN). Returns a

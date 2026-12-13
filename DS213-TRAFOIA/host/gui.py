@@ -12,8 +12,9 @@ Flask / numpy, so it runs anywhere Python does.
   python3 gui.py --synthetic     # no hardware: a moving fake signal, for UI work
   python3 gui.py --port 9000 --dev /dev/sdb --host 0.0.0.0
 
-Then open http://127.0.0.1:8213 . One command takes ~30 ms, so the page reads one
-trace frame and one setting per round and the measurements about twice a second.
+Then open http://127.0.0.1:8213 . Traces and settings come in one exchange (FRM), up to
+FRAME_RATE times a second, with the measurements about twice a second. Older firmware
+needs one command for each, so the page is slower there.
 The page is gui_page.html.
 Pairs with ds213ctl.py (CLI / API) and screenshot.py (static PNG of the same data).
 """
@@ -41,6 +42,7 @@ CONTROL_ITEMS = ["CPA", "RNA", "CPB", "RNB", "TIM", "TRG", "SYN", "V_T",
                  "OUT", "FRQ", "T3S", "T4S", "TM1", "TM2", "VM1", "VM2", "RUN",
                  "T_0", "XNP"]
 MEAS_ORDER = ["Frq", "Cyc", "Vpp", "Vmax", "Vmin", "Vavg", "Vrms", "Duty", "TwH", "TwL"]
+FRAME_RATE = 30                  # faster than this slows the scope's own screen
 ANALOG_OUT = (0, 1, 2, 6)        # SINE TRIAN SAW NOISE: DAC path
 ANALOG_FRQ_MAX = 10              # 20KHz; the firmware's DAC frequency table ends here
 
@@ -156,6 +158,9 @@ class LiveBackend:
         self._tracks_at = self._moved_at = 0.0
         self._yn_seen = {"A": None, "B": None}
         self._capa = None                    # None=unknown, True/False=CAPA support
+        self._frm = None                     # None=unknown, True/False=FRM support
+        self._meas, self._meas_at = None, 0.0    # readings that came with a frame
+        self._frame_at = self._frame_due = 0.0
         self._reboot_until = 0.0             # don't touch the block device until this time
         self.conn = {"state": "connecting", "dev": None, "msg": ""}
         self._connect()                      # best-effort; never fatal at startup
@@ -188,6 +193,8 @@ class LiveBackend:
             except (SystemExit, OSError, ValueError) as e:
                 last = str(e); continue
             self.scope = sc
+            self._frm = None
+            self._frame_at = 0.0
             self._capa = None                # re-probe CAPA on the fresh device
             self.conn = {"state": "live", "dev": sc.dev, "msg": ""}
             return True
@@ -233,6 +240,8 @@ class LiveBackend:
 
     def read_menu(self, items=None):
         items = items or CONTROL_ITEMS
+        if self._fresh() and all(it in self.menu for it in items):
+            return {it: self.menu[it] for it in items}
 
         def fn(s):
             out = {}
@@ -253,14 +262,40 @@ class LiveBackend:
             names.append("TRK4")
         return names
 
+    def _fresh(self):
+        """True while frames are coming in: menu, positions and readings are current."""
+        return time.monotonic() - self._frame_at < 1.0
+
+    def _take_frame(self, f):
+        """Keep the settings and readings of a frame; returns the tracks to show."""
+        self._frame_at = time.monotonic()
+        self.menu.update(f["menu"])
+        self.ypos = {"A": f["yn"][0], "B": f["yn"][1]}
+        self.trig_src = "B" if f["src"]["V_T"] == 1 else "A"
+        if f["meas"]:
+            self._meas, self._meas_at = f["meas"], self._frame_at
+        self.conn.update(cap=f["cap"], lcd=f["lcd"])
+        return {nm: f["tracks"][nm] for nm in self._track_names()}
+
     def read_traces(self):
         names = self._track_names()
+        if self._frm:                            # outside the lock, so commands get in
+            time.sleep(max(0.0, min(self._frame_due - time.monotonic(), 0.1)))
 
         def keep(tracks):
             self._tracks, self._tracks_at = tracks, time.monotonic()
             return tracks
 
         def fn(s):
+            if self._frm is not False:
+                now = time.monotonic()
+                self._frame_due = max(self._frame_due + 1 / FRAME_RATE, now)
+                try:
+                    f = s.frame(meas=now - self._meas_at > 0.45)
+                    self._frm = True
+                    return self._take_frame(f)
+                except ValueError:
+                    self._frm = False            # older firmware: one command for each
             if self._capa is not False:          # try the 1-round-trip batch first
                 try:
                     allt = s.capture_all()
@@ -278,6 +313,9 @@ class LiveBackend:
         return self._io(fn, {nm: [] for nm in names})
 
     def read_meas(self):
+        if self._fresh() and self._meas:
+            return self._meas
+
         def fn(s):
             out = {}
             for ch in ("A", "B"):

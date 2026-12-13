@@ -9,7 +9,7 @@ available. Run:  python3 host/test_wire.py   (exit 0 = all pass).
 import sys, os, plistlib
 sys.path.insert(0, os.path.dirname(__file__))
 from ds213ctl import (RSP_MAGIC, CAP_OFF, CAP_LEN, NODATA, parse_cap_response,
-                      parse_meas_response, meas_value,
+                      parse_meas_response, meas_value, parse_frame, FRM_LEN, ITEMS,
                       parse_ioreg_disks, mac_scope_disks)
 import gui
 
@@ -98,6 +98,29 @@ def main():
         except ValueError:
             check(f"reject non-MEAS {bad!r}", True)
 
+    # ---- FRM: one screen in one reply (Control.c FrameFill) ----
+    pay = bytearray(FRM_LEN)
+    for t in range(4):
+        pay[t * CAP_LEN:(t + 1) * CAP_LEN] = bytes([t + 1]) * CAP_LEN
+    for i in range(len(ITEMS)):
+        pay[1440 + 2 * i], pay[1441 + 2 * i], pay[1492 + i] = i, i == ITEMS["CAL"], i % 2
+    pay[1518:1527] = bytes([90, 110, 50, 20, 100, 101, 102, 103, 45])
+    pay[1536:1536 + 10], pay[1728:1728 + 10] = b"Vpp=1.00V ", b"Vpp=2.00V "
+    f = parse_frame("FRM 1 4000000000", bytes(CAP_OFF) + bytes(pay))
+    check("FRM tracks", [f["tracks"][n][0] for n in ("CHA", "CHB", "TRK3", "TRK4")] == [1, 2, 3, 4]
+          and len(f["tracks"]["TRK4"]) == CAP_LEN)
+    check("FRM menu, 16 bits per item", f["menu"]["TIM"] == 10 and f["menu"]["CAL"] == 256 + 19)
+    check("FRM sources, positions, levels", f["src"]["V_T"] == 1 and f["yn"] == [90, 110, 50, 20]
+          and f["vt"] == [100, 101, 102, 103])
+    check("FRM capture number and LCD speed", f["cap"] == 4000000000 and f["lcd"] == 45)
+    check("FRM readings", f["meas"] == {"A": {"Vpp": "1.00V"}, "B": {"Vpp": "2.00V"}}
+          and parse_frame("FRM 0 1", bytes(CAP_OFF) + bytes(pay))["meas"] is None)
+    for bad, size in (("ERR cmd", FRM_LEN), ("FRM 1 7", 512)):
+        try:
+            parse_frame(bad, bytes(CAP_OFF) + bytes(size)); check(f"reject FRM {bad!r}", False)
+        except ValueError:
+            check(f"reject FRM {bad!r}, {size} bytes", True)
+
     # ---- macOS disk discovery (ioreg plist -> scope disk) ----
     def ioreg(*disks):
         return plistlib.dumps([
@@ -146,6 +169,24 @@ def main():
     live._io = lambda fn, default: fn(fake)
     live.trigger("B", 124)
     check("GUI sends the trigger level in trace units", fake.log == [("VT", "B", 124), ("V_T", 124)])
+    # one exchange per round, and the old commands when the firmware has no FRM
+    class FrameScope:
+        def __init__(self, new): self.new, self.log = new, []
+        def frame(self, meas):
+            self.log.append("FRM")
+            if not self.new: raise ValueError("ERR cmd")
+            return {**f, "meas": f["meas"] if meas else None}
+        def capture_all(self): self.log.append("CAPA"); return dict.fromkeys(("CHA", "CHB"), [1])
+        def get(self, it): self.log.append("GET"); return 3
+        def measure(self, ch): self.log.append("MEAS"); return {}
+    for new, want in ((True, ["FRM", "FRM"]), (False, ["FRM", "CAPA", "GET", "MEAS", "MEAS", "CAPA"])):
+        fs = FrameScope(new)
+        gui.LiveBackend._connect = lambda self: False
+        live = gui.LiveBackend()
+        live.conn, live._io = {"state": "live"}, lambda fn, default: fn(fs)
+        live.read_traces(); live.read_menu(["TIM"]); live.read_meas(); live.read_traces()
+        check(f"GUI round, {'new' if new else 'older'} firmware", fs.log == want, str(fs.log))
+
     png = gui.lcd_png([[0x001F, 0xF800], [0x07E0, 0]])          # bottom row first, BGR565
     import zlib
     check("GUI LCD PNG: rows flipped, red/blue swapped",

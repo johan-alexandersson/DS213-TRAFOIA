@@ -22,6 +22,10 @@
      CAPA              snapshot ALL FOUR tracks in ONE response (4*360 bytes,
                        trk0..3 back-to-back). One round-trip instead of four ->
                        the PC GUI refreshes ~4x faster. (G4 speed-up.)
+     FRM <meas>        everything a GUI needs for one screen, in ONE response: all four
+                       tracks, every Menu[] value, positions, trigger levels, and with
+                       <meas>=1 the measurements of A and B. Also answered part-way
+                       through a redraw, so it waits less than the other commands.
      SCRN              probe: read 16 LCD GRAM pixels back via LCD_RdBlock/RdPxl
                        and return them as ASCII hex. A unit that doesn't route the
                        LCD RD strobe returns all 0000/FFFF -> a true device-screen
@@ -73,6 +77,10 @@
      bytes 128..  extended payload (<len> bytes from the result line):
                   CAP -> binary, payload[i] = Track[trk + i*4] (Y-pixel 0..200,
                          0xFF = no-data). 128+360 = 488.
+                  FRM -> 1920 bytes: 0 tracks as CAPA; 1440 Menu[].Val u16 x26;
+                         1492 Menu[].Src x26; 1518 Yn x4; 1522 Vt x4; 1526 LCD
+                         redraws per second; 1536 and 1728 MEA text of A and B.
+                         Its result line is "FRM <meas> <captures completed>".
                   MEA -> ASCII, NUL-terminated "key=valUNIT ..." measurement string.
 
   See docs/DESIGN.md (Path FACTORY).
@@ -90,6 +98,7 @@
 #define CMD_MAX      64
 #define CAP_LEN      360          /* X_SIZE: one full on-screen channel trace   */
 #define CAP_OFF      128          /* byte offset of ext payload in the rsp sector*/
+#define FRM_LEN      1920         /* FRM payload                                */
 #define EXT_MAX      3200         /* >= 4*CAP_LEN, and ~4 LCD rows for SROW       */
 
 extern vu16 Sec_Cnt;
@@ -99,6 +108,8 @@ extern u8   Track[];              /* Draw.c: (X_SIZE+1)*4 bytes, Track[trk+x*4] 
 /* Process.c file-scope helpers (no header) used to recompute measurements live. */
 extern u8   EffectiveMeasur(u8 CHn, u8 MaxV, u8 MinV);
 extern void TimeMeasur(uimenu *MeterT);
+extern u16  MaxA, MaxB, MinA, MinB, AvgAB[], Fps;
+extern u32  CapSeq;                          /* Process.c: captures completed */
 extern u16  DecodeLog(char *out, u16 max);   /* Decode.c: last protocol-decode as text */
 
 #if CONTROL_HOST
@@ -106,7 +117,7 @@ static volatile u8  gCmdBuf[CMD_MAX];
 static volatile u8  gCmdReady;
 static volatile u8  gRspBuf[CMD_MAX];
 static volatile u32 gRspSeq;
-static volatile u8  gExtBuf[EXT_MAX];   /* last CAP (binary) or MEAS (ASCII) blob */
+static volatile u8  __attribute__((aligned(4))) gExtBuf[EXT_MAX];   /* last CAP (binary) or MEAS (ASCII) blob */
 static volatile u16 gExtLen;            /* >0 once a CAP/MEAS payload is staged    */
 
 static u32 CmdSectAddr(void) { return (SectorAmnt >= 2) ? (SectorAmnt - 2) * SectorSize : 0xFFFFFFFF; }
@@ -132,15 +143,19 @@ int ControlDiskRead(u8 *pBuf, u32 Addr, u16 n)
   if (!Pop[SPCL].Val)        return 0;             /* PC link OFF -> plain disk  */
   if (Addr != RspSectAddr()) return 0;
   u32 i;
-  for (i = 0; i < n; i++) pBuf[i] = 0;
+  /* Whole words: this runs in the USB interrupt and a byte loop slows the redraw.
+     Single volatile accesses, because pBuf may be unaligned. */
+  vu32 *w = (vu32 *)pBuf; const vu32 *x = (const vu32 *)gExtBuf;
+  u32 ext = (gExtLen && (u32)CAP_OFF + gExtLen <= n) ? (gExtLen + 3) / 4 : 0;
+  for (i = 0; i < CAP_OFF / 4; i++) *w++ = 0;
+  for (i = 0; i < ext; i++)         *w++ = *x++;             /* CAP/MEAS/... payload */
+  for (i += CAP_OFF / 4; i < n / 4u; i++) *w++ = 0;
   for (i = 0; i < 8; i++) pBuf[i] = (u8)RSP_MAGIC[i];
   pBuf[8]  = (u8)(gRspSeq);
   pBuf[9]  = (u8)(gRspSeq >> 8);
   pBuf[10] = (u8)(gRspSeq >> 16);
   pBuf[11] = (u8)(gRspSeq >> 24);
   for (i = 0; i < CMD_MAX - 1 && gRspBuf[i]; i++) pBuf[12 + i] = gRspBuf[i];
-  if (gExtLen && (u32)CAP_OFF + gExtLen <= n)            /* append CAP/MEAS blob */
-    for (i = 0; i < gExtLen; i++) pBuf[CAP_OFF + i] = gExtBuf[i];
   return 1;
 }
 
@@ -190,14 +205,13 @@ static int MeasChannel(int ch, char *out, int outsz)
 {
   I32STR_RES Num;
   char *d   = out;
-  u8  dev   = ch ? B_D_CH : A_C_CH;
   u32 rng   = Menu[ch ? RNB : RNA].Val;
   s32 base  = (rng < 10) ? (s32)cYSCALE[rng] : 0;
   if (Menu[ch ? CPB : CPA].Val >= 3) base *= 10; /* x10 probe (DC10/AC10) -> scale reported V */
   s32 yn    = Yn[ch];
-  u8  vmax  = FPGA_ByteRd(dev, VMAX);
-  u8  vmin  = FPGA_ByteRd(dev, VMIN);
-  u8  vavg  = FPGA_ByteRd(dev, VAVG);
+  u8  vmax  = (u8)(ch ? MaxB : MaxA);       /* kept with the trace: the sampler is  */
+  u8  vmin  = (u8)(ch ? MinB : MinA);       /* already on the next capture          */
+  u8  vavg  = (u8)AvgAB[ch ? 1 : 0];
   u32 vpp   = (vmax > vmin) ? (u32)(vmax - vmin) : 0;
   (void)outsz;
 
@@ -251,6 +265,35 @@ static int MeasChannel(int ch, char *out, int outsz)
 
 static void AutoSet(void);              /* defined below: one-button auto V/div+time/div+pos */
 static void ResetChannels(void);        /* defined below: zero all traces + cursors          */
+
+/* Everything a GUI needs for one screen; layout at the top of this file. */
+static void FrameFill(u8 *d, int meas)
+{
+  u32 i, t;
+  for (i = 0; i < CAP_LEN; i++)
+    for (t = 0; t < 4; t++) d[t * CAP_LEN + i] = Track[t + i * 4];
+  memset(d + 4 * CAP_LEN, 0, FRM_LEN - 4 * CAP_LEN);
+  for (i = 0; i < ITEM_END; i++) {
+    d[1440 + 2 * i] = (u8)Menu[i].Val; d[1441 + 2 * i] = (u8)(Menu[i].Val >> 8);
+    d[1492 + i] = Menu[i].Src;
+  }
+  for (i = 0; i < 4; i++) { d[1518 + i] = (u8)Yn[i]; d[1522 + i] = (u8)Vt[i]; }
+  d[1526] = (u8)Fps;
+  if (meas) { MeasChannel(0, (char *)d + 1536, 192); MeasChannel(1, (char *)d + 1728, 192); }
+}
+static void FrameReply(const char *cmd)
+{
+  const char *p = cmd + 3; int meas = ParseInt(&p) == 1; char rsp[CMD_MAX];
+  FrameFill((u8 *)gExtBuf, meas); gExtLen = FRM_LEN;
+  snprintf(rsp, sizeof rsp, "FRM %d %lu", meas, (unsigned long)CapSeq);
+  SetRsp(rsp);
+}
+void PollFrame(void)
+{
+  if (gCmdReady && Pop[SPCL].Val && memcmp((const char *)gCmdBuf, "FRM", 3) == 0) {
+    FrameReply((const char *)gCmdBuf); gCmdReady = 0;
+  }
+}
 
 static void ApplyCommand(const char *cmd)
 {
@@ -444,6 +487,8 @@ static void ApplyCommand(const char *cmd)
     /* ZERO -- all traces + cursors back to screen centre (Menu long-press). */
     ResetChannels();
     SetRsp("OK ZERO");
+  } else if (memcmp(cmd, "FRM", 3) == 0) {
+    FrameReply(cmd);
   } else if (cmd[0] == 'P' && cmd[1] == 'I' && cmd[2] == 'N' && cmd[3] == 'G') {
     SetRsp("PONG");
   } else {
@@ -453,6 +498,7 @@ static void ApplyCommand(const char *cmd)
 #else
 int ControlDiskWrite(u8 *pBuf, u32 Addr)           { (void)pBuf;(void)Addr; return 0; }
 int ControlDiskRead (u8 *pBuf, u32 Addr, u16 n)    { (void)pBuf;(void)Addr;(void)n; return 0; }
+void PollFrame(void)                               {}
 #endif
 
 /* --- project: firmware one-button AUTO SET + zero-all (long-press) ---------

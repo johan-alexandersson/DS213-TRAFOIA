@@ -65,6 +65,23 @@ def main():
     dt = (time.monotonic() - t0) / N
     check("round-trip latency < 0.5s", dt < 0.5, f"{dt*1000:.0f} ms/cmd avg")
 
+    # 7b. one screen in one reply (FRM). Skips on older firmware.
+    try:
+        sc.set("RUN", 1); sc.set("SYN", 0); time.sleep(0.3)
+        a, b = sc.frame(), None
+        t0 = time.monotonic()
+        for _ in range(30):
+            b = sc.frame(meas=True)
+        dt = time.monotonic() - t0
+        check("FRM settings agree with GET", b["menu"]["TIM"] == sc.get("TIM") and b["menu"]["RUN"] == 1)
+        check("FRM captures keep coming", (b["cap"] - a["cap"]) & 0xFFFFFFFF >= 5, f"{b['cap'] - a['cap']} in {dt:.1f} s")
+        check("FRM readings", set(b["meas"]["A"]) >= {"Vpp", "Frq"}, str(b["meas"]["A"]))
+        check("FRM round trip < 60 ms", dt / 30 < 0.06, f"{dt / 30 * 1000:.0f} ms")
+    except ValueError:
+        print("  [SKIP] FRM: older firmware")
+    except Exception as e:
+        check("FRM", False, repr(e))
+
     # 8. capture (G3b) - waveform export. Skips cleanly on pre-G3b firmware.
     try:
         samples = sc.capture("CHA")

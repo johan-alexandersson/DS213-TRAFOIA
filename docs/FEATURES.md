@@ -77,7 +77,7 @@ Open `http://127.0.0.1:8213`. Screenshots elsewhere in this document show the
 earlier design.
 
 **Oscilloscope**
-- **Run/Stop, Single, Auto** and the traces on a 12 × 8 division grid, about 12 frames/s over USB.
+- **Run/Stop, Single, Auto** and the traces on a 12 × 8 division grid, up to 30 new captures per second over USB.
 - **Drag on the plot:** the A and B tags move the traces, the T tag sets the trigger level, the top marker sets the
   trigger position.
 - **Measurement table** with min, max, mean and σ. Choose up to 8 of 20 readouts.

@@ -251,7 +251,7 @@ void UpdtMainMenu(void)
             if(My == 0) Void = 1;
           break;
           case AVG:
-            My  *= FPGA_ByteRd(ChAB, VAVG)-Yn[ChAB];
+            My  *= AvgAB[ChAB]-Yn[ChAB];
           break;
           case D_V: 
             My *= Menu[V_1].Val-Menu[V_2].Val;

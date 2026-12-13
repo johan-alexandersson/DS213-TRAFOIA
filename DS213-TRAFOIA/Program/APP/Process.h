@@ -26,6 +26,8 @@
 
   extern u8  Recod[], Trigg, ScrnF;
   extern u16 RmsA, RmsB, MaxA, MaxB, MinA, MinB;
+  extern u16 AvgAB[2];                              // project: kept with the capture
+  extern u32 CapSeq;                                // project: captures completed
   
   void DispSync(void);
   void CtrlUpdate(u8 Item); 
