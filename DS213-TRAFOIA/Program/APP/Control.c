@@ -29,6 +29,10 @@
                        through a redraw, so it waits less than the other commands.
      STRM <on> <ms>    serial port only: send every new capture without being asked, at
                        most one per <ms> (0 = no limit). Ends when the port closes.
+     REC <psc> <arr> <chans>
+                       serial port only: record without gaps, REC alone stops. See
+                       Record.h. Also stopped by AUTO, CAL, DDEC, DBIT, STRM 1 and a
+                       front-panel long-press.
      SCRN              probe: read 16 LCD GRAM pixels back via LCD_RdBlock/RdPxl
                        and return them as ASCII hex. A unit that doesn't route the
                        LCD RD strobe returns all 0000/FFFF -> a true device-screen
@@ -90,6 +94,7 @@
 *******************************************************************************/
 #include "Sys.h"
 #include "Control.h"
+#include "Record.h"
 #include "Serial.h"
 #include "Decode.h"                 /* project: on-device logic/protocol decoder */
 #include "Calibrat.h"               /* project: Correction() zero-offset auto-cal  */
@@ -270,18 +275,23 @@ static void AutoSet(void);              /* defined below: one-button auto V/div+
 static void ResetChannels(void);        /* defined below: zero all traces + cursors          */
 
 /* Everything a GUI needs for one screen; layout at the top of this file. */
+void SettingsFill(u8 *d)
+{
+  u32 i;
+  for (i = 0; i < ITEM_END; i++) {
+    d[2 * i] = (u8)Menu[i].Val; d[1 + 2 * i] = (u8)(Menu[i].Val >> 8);
+    d[52 + i] = Menu[i].Src;
+  }
+  for (i = 0; i < 4; i++) { d[78 + i] = (u8)Yn[i]; d[82 + i] = (u8)Vt[i]; }
+  d[86] = (u8)Fps;
+}
 void FrameFill(u8 *d, int meas)
 {
   u32 i, t;
   for (i = 0; i < CAP_LEN; i++)
     for (t = 0; t < 4; t++) d[t * CAP_LEN + i] = Track[t + i * 4];
   memset(d + 4 * CAP_LEN, 0, FRM_LEN - 4 * CAP_LEN);
-  for (i = 0; i < ITEM_END; i++) {
-    d[1440 + 2 * i] = (u8)Menu[i].Val; d[1441 + 2 * i] = (u8)(Menu[i].Val >> 8);
-    d[1492 + i] = Menu[i].Src;
-  }
-  for (i = 0; i < 4; i++) { d[1518 + i] = (u8)Yn[i]; d[1522 + i] = (u8)Vt[i]; }
-  d[1526] = (u8)Fps;
+  SettingsFill(d + 4 * CAP_LEN);
   if (meas) { MeasChannel(0, (char *)d + 1536, 192); MeasChannel(1, (char *)d + 1728, 192); }
 }
 static void FrameReply(const char *cmd)
@@ -302,6 +312,8 @@ void PollFrame(void)
 static void ApplyCommand(const char *cmd)
 {
   char rsp[CMD_MAX];
+  if (!memcmp(cmd, "AUTO", 4) || !memcmp(cmd, "DDEC", 4) || !memcmp(cmd, "DBIT", 4) || !memcmp(cmd, "STRM 1", 6))
+    RecordStop();                                      /* these need the sampler */
   if (cmd[0] == 'S' && cmd[1] == 'E' && cmd[2] == 'T') {
     const char *p = cmd + 3;
     int idx = ParseInt(&p), val = ParseInt(&p);
@@ -491,6 +503,8 @@ static void ApplyCommand(const char *cmd)
     /* ZERO -- all traces + cursors back to screen centre (Menu long-press). */
     ResetChannels();
     SetRsp("OK ZERO");
+  } else if (memcmp(cmd, "REC", 3) == 0) {
+    SetRsp(RecordCommand(cmd + 3) ? "OK REC" : "ERR rec");
   } else if (memcmp(cmd, "STRM", 4) == 0) {
     const char *p = cmd + 4; int on = ParseInt(&p), ms = ParseInt(&p);
     SerialStreamSet(on == 1, ms > 0 ? (u32)ms : 0);
@@ -792,7 +806,7 @@ void PollControl(void)
 {
   GenTick();                                        /* project: noise refill / sweep step */
   if (LongKey) {                                    /* project: front-panel long-press */
-    u8 k = LongKey; LongKey = 0;
+    u8 k = LongKey; LongKey = 0; RecordStop();
     if      (k == 1) AutoSet();                      /* hold Run  -> auto set    */
     else if (k == 2) ResetChannels();                /* hold Menu -> zero all    */
     else if (k == 3) DecodeMode();                   /* hold Ch   -> logic decode*/

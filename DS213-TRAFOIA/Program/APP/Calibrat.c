@@ -4,6 +4,7 @@
 #include "Sys.h"
 #include "DS213Bios.h"
 #include "Calibrat.h"
+#include "Record.h"
 
 /*******************************************************************************
   Calibrate the per-range zero offset (Diff[]) and the high-offset slope (Slope[]).
@@ -12,6 +13,7 @@
 void Correction(void)
 {
   u16 BakA[10], BakB[10];
+  RecordStop();                                             // project: it needs the sampler
   for(u32 i = 0; i < ITEM_END; i++) CtrlUpdate(i);          // re-init all hardware
   *Hw.pOut_A_Coupl = AC, *Hw.pOut_B_Coupl = AC;             // analog inputs -> AC (block external DC)
   SetBase(15);                                              // timebase = 10uS/Div

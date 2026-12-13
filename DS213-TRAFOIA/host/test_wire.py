@@ -13,6 +13,7 @@ from ds213ctl import (RSP_MAGIC, CAP_OFF, CAP_LEN, NODATA, parse_cap_response,
                       parse_ioreg_disks, mac_scope_disks)
 import gui
 from ds213serial import SerialScope
+import ds213record
 
 BS = 512
 PASS = FAIL = 0
@@ -195,6 +196,12 @@ def main():
     def reply(num, text, payload=b""):
         return message(b"R", num, 0, text.encode().ljust(112, b"\0") + payload)
 
+    sets = bytearray(pay[1440:1536]); sets[2] = 6; sets[6] = 5                  # A 1 V/div, B 0.5 V/div
+    sets[0] = sets[4] = 1; sets[1] = sets[3] = sets[5] = sets[7] = 0; sets[78:80] = bytes([100, 100])
+
+    def block(first, over, data):
+        return message(b"G", first, len(data) // 3, struct.pack("<IHBx", 10000, over, 3) + sets + data)
+
     master, slave = pty.openpty()
     tty.setraw(master)
 
@@ -212,6 +219,9 @@ def main():
                        "FRM 1": reply(n, "FRM 1 7", bytes(pay)),
                        "STRM 1 33": message(b"F", 5, 1 | 1 << 8, bytes(pay)) + reply(n, "OK STRM 1 33")
                                     + message(b"F", 6, 2 << 8, bytes(pay[:1536]) + bytes(384)),
+                       "REC 4 1999 3": reply(n, "OK REC") + block(0, 0, b"\x64\x7d\x01" * 4)
+                                       + block(6, 0, b"\x4b\x64\x02" * 2) + block(8, 1, b"\x64\x64\x03"),
+                       "REC": reply(n, "OK REC"),
                        "CAP 0": reply(n, f"CAP 0 {CAP_LEN}", track)}.get(line, reply(n, "ERR cmd"))
                 for i in range(0, len(out), 700): os.write(master, out[i:i + 700])
     threading.Thread(target=fake_scope, daemon=True).start()
@@ -225,6 +235,16 @@ def main():
     fr = ser.next_frame(after=1)
     check("serial: the newest streamed frame", (fr["n"], fr["cap"], fr["stale"], fr["meas"]) == (2, 6, False, None))
     check("serial: readings of the last frame that had them", ser.latest_meas() == f["meas"])
+    check("record: dividers stay within 11 bits", all(ds213record.divider(r)[1] < 2048
+          and abs(1e8 / ((ds213record.divider(r)[0] + 1) * (ds213record.divider(r)[1] + 1)) / r - 1) < .001
+          for r in (10, 1000, 3000, 10000, 30000, 77000)))
+    rec = ds213record.Recording(ser, 10000)
+    rec.wait(4105, 2); rec.stop()
+    check("record: missing samples are counted and kept as gaps", (len(rec.a), rec.lost) == (4105, 4098)
+          and rec.a[3:7] == b"\x64\xff\xff\x4b" and rec.digital[6] == 2 and rec.a[-1] == 100, f"{len(rec.a)} {rec.lost}")
+    rows = list(rec.csv_rows())
+    check("record: CSV in volts", rows[1] == "0.0000000,0,0.5,1,0" and rows[5] == "0.0004000,,,,"
+          and rows[7] == "0.0006000,-1,0,0,1", str(rows[1:8]))
     ser.ping()
     check("serial: frames from before a reply are stale", ser.next_frame()["stale"] and ser.next_frame(2, .05) is None)
     ser.close()

@@ -846,6 +846,11 @@ def main():
     s.add_argument("-o", "--out", default="ds213_device_screen.png", help="output PNG path")
     s.add_argument("-W", "--width", type=int, default=400, help="screen width (default 400)")
     s.add_argument("-H", "--height", type=int, default=240, help="screen height (default 240)")
+    s = sub.add_parser("record", help="record without gaps over the serial port -> CSV in volts")
+    s.add_argument("-r", "--rate", type=float, default=10000, help="samples/s (default 10000; over 30000 slows the scope's screen)")
+    s.add_argument("-s", "--seconds", type=float, default=5, help="length (default 5)")
+    s.add_argument("--channels", default="ALL", choices=["ALL", "AC", "BD"], help="a pair allows higher rates (default ALL)")
+    s.add_argument("-o", "--out", default="ds213_record.csv", help="output CSV path")
     s = sub.add_parser("measure", help="read a channel's auto-measurements")
     s.add_argument("ch", nargs="?", default="A", help="A/0 or B/1 (default A)")
     s = sub.add_parser("autoscale", help="put a channel's trace on-screen (for valid measurement)")
@@ -961,6 +966,23 @@ def main():
         _sys.stderr.write("\n")
         size = _shot.save_device_png(rows, a.out)
         print(f"# wrote {a.out} {size}  (true LCD GRAM screenshot)")
+    elif a.cmd == "record":
+        from ds213record import Recording
+        try:
+            rec = Recording(sc, a.rate, a.channels)
+        except (TimeoutError, ValueError) as e:
+            raise SystemExit(f"record failed: {e}")
+        try:
+            want = round(a.seconds * rec.rate)
+            while rec.wait(want, 1) < want and not sc._error:
+                pass
+        except KeyboardInterrupt:
+            print("# stopped early")
+        finally:
+            rec.stop()
+        with open(a.out, "w") as f:
+            f.writelines(row + "\n" for row in rec.csv_rows())
+        print(f"# wrote {a.out}: {len(rec.a)} samples at {rec.rate:.1f}/s, {rec.lost} lost")
     elif a.cmd == "measure":
         try:
             meas = sc.measure(a.ch)

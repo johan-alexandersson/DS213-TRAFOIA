@@ -18,8 +18,10 @@ pin map and image here assumes DS213 hardware.
   (own `Libraries/`, `Makefile`, `STM32F103VCT6_APP.ld`); depends on nothing else in the repo.
   - `Program/APP/Control.c` — host command/response hook + front-panel long-press actions.
   - `Program/APP/Serial.c` — USB serial port beside the disk, carrying the same commands.
+  - `Program/APP/Record.c` — gapless recording, streamed over the serial port.
   - `Program/APP/Decode.c` — on-device logic capture + UART/SPI/I2C decoders (K3 long-press modal).
-  - `host/` — PC tools: `ds213ctl.py` (the `Scope` class + CLI), `ds213serial.py` (the same over the serial port), `gui.py` (browser scope server; the page is
+  - `host/` — PC tools: `ds213ctl.py` (the `Scope` class + CLI), `ds213serial.py` (the same over the serial port),
+    `ds213record.py` (gapless recordings), `gui.py` (browser scope server; the page is
     `gui_page.html`, one dependency-free file),
     `mcp_factory.py` (LLM/MCP surface), `screenshot.py`, `plot_csv.py` (plot a recorded
     waveform CSV; `--view screen` overlays frames into one LCD-comparable sweep),
@@ -50,6 +52,7 @@ python3 DS213-TRAFOIA/host/ds213ctl.py set OUT SQR        # set any Menu[] item 
 python3 DS213-TRAFOIA/host/ds213ctl.py get TIM           # read any item back
 python3 DS213-TRAFOIA/host/ds213ctl.py --list            # every item + its named values
 python3 DS213-TRAFOIA/host/ds213ctl.py measure A          # the scope's own Vpp/Frq/Duty/...
+python3 DS213-TRAFOIA/host/ds213ctl.py record -r 10000 -s 5 -o rec.csv  # no gaps, volts
 python3 DS213-TRAFOIA/host/ds213ctl.py autoscale A        # put a trace on-screen
 python3 DS213-TRAFOIA/host/ds213ctl.py set CPA AC10       # x10 probe: AC coupling, V/div+measure x10
 python3 DS213-TRAFOIA/host/ds213ctl.py screenshot -o s.png    # render the scope view (Pillow)
@@ -103,6 +106,10 @@ Command set:
 - `STRM <on> <ms>` — serial port only: every new capture is sent unasked as an `F` message (the `FRM` payload), at
   most one per `<ms>` (0 = all), and ten a second when nothing is new. Sent from `DispSync()` before the draw and
   from `PollFrame()`; commands go first. `SerialScope.stream()`/`next_frame()`; the GUI uses it.
+- `REC <psc> <arr> <chans>` — serial port only: gapless recording (`Record.c`), sent as `G` messages; `REC` alone
+  stops. While `Recording` is set the sampler belongs to `Record.c` and `SmplStart()`/`SetBase()`/… do nothing.
+  Anything that needs the sampler must call `RecordStop()` first. `host/ds213record.py` (`Recording`),
+  `ds213ctl.py record`. 30,000 samples/s (a pair: 50,000) keep the LCD at full speed; limits in `docs/FINDINGS.md`.
 - `MEAS <ch>` — on-screen auto-measurements (Vpp/Vmax/Vmin/Vavg/Vrms + Frq/Cyc/Duty/TwH/TwL).
 - `Vt[ch]`, `Yn[ch]` and `Track[]` share one 0..200 bottom-up scale: trigger volts = `(Vt - Yn) / 25 * V/div`.
   `FRM` reports both. On older firmware neither can be read back, and `gui.estimate_yn()` recovers `Yn` from a trace and its Vmax/Vmin.

@@ -4,7 +4,8 @@ SerialScope has the same methods as ds213ctl.Scope, but opening it needs no pass
 macOS and leaves the USB disk mounted. One program at a time can hold the port. Use
 ds213ctl.open_scope(), which picks the port when the firmware has one.
 
-The scope can also send every capture unasked: stream(), then next_frame().
+The scope can also send every capture unasked: stream(), then next_frame(). For gapless
+recordings see ds213record.py.
 """
 import fcntl
 import os
@@ -32,6 +33,7 @@ class SerialScope(Scope):
         self._replies, self._error = [], None
         self._frame, self._meas = None, None         # newest frame; newest one with readings
         self._frames = self._stale = 0               # frames received; those up to the last reply
+        self.on_block = None                         # ds213record.Recording: takes 'G' messages
         self.damaged = 0                             # bytes skipped to find a message start
         fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         try:
@@ -110,7 +112,12 @@ class SerialScope(Scope):
         if extra & 1:
             self._meas = self._frame
 
-    _KINDS = {"R": _on_reply, "F": _on_frame}                        # message type -> handler, called with _cv held
+    def _on_record_block(self, number, extra, body):
+        if self.on_block:
+            self.on_block(number, extra, body)
+
+    _KINDS = {"R": _on_reply, "F": _on_frame, "G": _on_record_block}
+                          # message type -> handler, called with _cv held
 
     # -- commands: one line out, one reply back -------------------------------- #
     def _write_cmd(self, text):

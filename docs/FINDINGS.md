@@ -184,3 +184,28 @@ a control command to dump it (mirror `TBUF`/`DLOG` in `Control.c`). Capture dial
 then one CCW, read the two state sequences over USB, and from them build a **per-encoder state machine**
 tuned to each dial's actual pattern + rest state. Do NOT attempt another blind/uniform decoder change.
 Stock decode is currently shipped (both dials work both ways, reversal present).
+
+## Sampler facts (measured 2026-12-12 on one DS213)
+
+- With trigger type 0 ("none") the FPGA keeps writing round its 4096-sample buffer, and it can be read meanwhile.
+  This is how `Record.c` records without gaps.
+- The `SMPL_TDIV` register has **11 bits** (0 to 2047). Larger values lose their top bits without an error, and the
+  sampler runs too fast. Use `SMPL_PSCL` for slow rates.
+- The status bit "empty" is reliable. An empty read does not move the read pointer, but one FPGA can be empty while
+  the other is not, so set `SMPL_RPTR` again after one.
+- Reading one sample of all channels takes 6.7 µs with `FPGA_SmplRd()` and 5.5 µs with the version in `Record.c`.
+  The SPI bus is at its fastest setting, and holding the chip selected does not step to the next sample.
+- **Never queue a second SPI byte before reading the first.** An interrupt in between loses one, and the wait for it
+  never ends: the scope freezes until it is restarted.
+
+Recording speed, with channels C and D hidden (about 5 s per run, 1 kHz sine, prototype firmware):
+
+| Samples/s | Channels | LCD redraws/s | Lost |
+|---|---|---|---|
+| 10,000 | all | 62 | 0 |
+| 30,000 | all | 51 | 0 |
+| 60,000 | all | 29 | 0 |
+| 30,000 | A and C | 58 | 0 |
+| 77,000 | A and C | 36 | 0 |
+
+The reading limit is about 81,000 samples/s on all channels and 125,000 on one pair.

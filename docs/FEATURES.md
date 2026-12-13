@@ -60,6 +60,8 @@ the same commands. From `ds213ctl.py` / the `Scope` class:
 
 - `set`/`get` **any** menu item (named enums: `set OUT SQR`, `set TIM 1mS`, `set CPA AC10`).
 - `measure` — the scope's own Vpp/Vmax/Vmin/Vavg/Vrms + Frq/Cyc/Duty/TwH/TwL.
+- `record` — a **gapless recording** of any length to CSV in volts, at up to 30,000 samples/s on all channels with
+  the scope's own screen at full speed. Serial port only.
 - `capture` / `capall` — on-screen waveform samples (1 or all 4 tracks).
 - `ypos` / `trig` — vertical position and trigger level (side-array knobs the menu can't reach).
 - `autoset`, `zero`, `calibrate`, `reboot`.

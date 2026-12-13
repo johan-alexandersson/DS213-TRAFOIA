@@ -99,6 +99,20 @@ def main():
         except Exception as e:
             check("stream", False, repr(e))
 
+    # 7d. gapless recording (REC). Serial port only.
+    if hasattr(sc, "on_block"):
+        from ds213record import Recording
+        try:
+            rec = Recording(sc, 20000); t0 = time.monotonic()
+            n = rec.wait(60000, 5); dt = time.monotonic() - t0; rec.stop()
+            check("record 3 s at 20,000/s, nothing lost", n >= 60000 and rec.lost == 0, f"{n} samples, {rec.lost} lost")
+            check("record keeps real time", 2.8 < dt < 3.4, f"{dt:.2f} s")
+            check("record keeps the LCD going", rec.lcd >= 30, f"{rec.lcd}/s")
+            time.sleep(0.3); a = sc.frame()["cap"]; time.sleep(0.5)
+            check("captures resume after a recording", sc.frame()["cap"] != a)
+        except Exception as e:
+            check("record", False, repr(e))
+
     # 8. capture (G3b) - waveform export. Skips cleanly on pre-G3b firmware.
     try:
         samples = sc.capture("CHA")

@@ -2,6 +2,7 @@
   DS213_APP Sys.c                                                Author : bure
 *******************************************************************************/
 #include "Sys.h"
+#include "Record.h"                                  // project: Recording
 #include "DS213Bios.h"
 
 void SysInt(void);
@@ -222,6 +223,7 @@ u32 GetDev_SN(void)
 *******************************************************************************/
 void SmplStart(void)
 { 
+  if(Recording) return;                      // project: Record.c owns the sampler
   if(Menu[RUN].Val == HOLD) return;          // ��ͣ״̬�²�����
   FPGA_DataWr(A_C_CH, SMPL_MODE, SEPARATE);  // ����ģʽ
   FPGA_DataWr(B_D_CH, SMPL_MODE, SEPARATE);
@@ -410,6 +412,7 @@ void SetRangeB(u8 Range)
 *******************************************************************************/
 void SetBase(u8 Base)
 {
+  if(Recording) return;                      // project: Record.c owns the sampler
   FPGA_DataWr(A_C_CH, SMPL_PSCL, BASE_PSC[Base]);
   FPGA_DataWr(B_D_CH, SMPL_PSCL, BASE_PSC[Base]);
   FPGA_DataWr(A_C_CH, SMPL_TDIV, BASE_ARR[Base]);
@@ -431,6 +434,7 @@ void SetOffsetB(u8 Range, u8 Offset)
 *******************************************************************************/
 void SetPreSmplDpth(u16 PsDpth)
 {
+  if(Recording) return;                      // project: Record.c owns the sampler
   PsDpth = (PsDpth+1)*BASE_KP1[Menu[TIM].Val]/1024; // ��ֵ����
   FPGA_DataWr(A_C_CH, SMPL_PSMP, PsDpth);
   FPGA_DataWr(B_D_CH, SMPL_PSMP, PsDpth);
@@ -538,6 +542,7 @@ void GenInit(void)
 *******************************************************************************/
 void SetTriggTyp(u8 Type, u8 Src)
 {
+  if(Recording) return;                      // project: Record.c owns the sampler
   u8 Temp0, Temp1;
   if(Type < 8) switch(Src){
     case CH_A:

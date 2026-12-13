@@ -47,6 +47,7 @@ Program/APP/Draw.c \
 Program/APP/Main.c \
 Program/APP/Control.c \
 Program/APP/Serial.c \
+Program/APP/Record.c \
 Program/APP/Decode.c \
 Program/APP/Menu.c \
 Program/APP/Process.c \

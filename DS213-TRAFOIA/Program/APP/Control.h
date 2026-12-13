@@ -14,6 +14,7 @@
   void PollControl(void);                    // call once per main-loop iteration
   #define FRM_LEN 1920                       // bytes FrameFill() writes
   void FrameFill(u8 *d, int meas);            // one screen for the PC, see Control.c
+  void SettingsFill(u8 *d);                   // its bytes 1440..1526
   void PollFrame(void);                       // answers FRM, feeds the stream; safe during the redraw
   void AutoSave(void);                        // debounced persist of last-used settings
 

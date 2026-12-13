@@ -3,6 +3,7 @@
 *******************************************************************************/
 #include "Draw.h"
 #include "Sys.h"
+#include "Record.h"                                   // project: RecordDrain
 #include "Control.h"                                  // project: PollFrame
 
 void PopPixle(u8 Hue);
@@ -512,6 +513,7 @@ void DisplayWaveForm(void)
     }
     Hw.pLCD_DmaWait();
     Hw.pLCD_DmaSend((u32)p, Y_SIZE + 1);
+    if(Col % 30 == 29) RecordDrain();                    // project: keep up with a recording
     if(Col == 120 || Col == 240) PollFrame();            // project: answer FRM during the redraw
   }
   Hw.pLCD_DmaWait(); 

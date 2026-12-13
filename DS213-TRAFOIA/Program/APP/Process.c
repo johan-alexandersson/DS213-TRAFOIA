@@ -4,6 +4,7 @@
 #include "Process.h"
 #include "DS213Bios.h"
 #include "Sys.h"
+#include "Record.h"
 #include "Serial.h"                                // project: SerialStream
 
 u8   WaveFormExtract(u16 Xposi);
@@ -119,6 +120,10 @@ static void CaptureDone(void)
 *******************************************************************************/
 void DispSync(void)
 {
+  if(Recording){                                      // project: no captures, a rolling trace
+    RecordPass(); DisplayWaveForm(); RecordDrain();
+    return;
+  }
   u32 ViewPosi = 30*Menu[XNP].Val*BASE_KP1[Menu[TIM].Val]/1024; // ��ֵ����
   
   u32 Status = FPGA_CtrlRW(CH_A, SMPL_ST) | FPGA_CtrlRW(CH_B, SMPL_ST);
