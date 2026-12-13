@@ -9,15 +9,18 @@ back with no new USB interface. Pairs with Program/APP/Control.c.
   Response sector  host-LBA = blkcount-4   (firmware SectorAmnt-3)
   (firmware reports SectorAmnt as the LAST LBA -> Linux blkcount = SectorAmnt+1)
 
-Importable:  from ds213ctl import Scope;  s=Scope();  s.set("TIM",6);  s.get("TIM")
-CLI:         sudo ds213ctl.py set TIM 6 | get TIM | ping | --list
-(needs rw on the block device: run via sudo, or install the udev rule.)
+Firmware with a USB serial port is used through that instead (ds213serial.py): the same
+commands, with no password and no unmounting.
 
-macOS: the disk is /dev/rdiskN. Without access to it, Scope() shows the system
+Importable:  from ds213ctl import open_scope;  s=open_scope();  s.set("TIM",6);  s.get("TIM")
+CLI:         ds213ctl.py set TIM 6 | get TIM | ping | --list
+(Linux: needs rw on the device: install the udev rule, or run via sudo.)
+
+macOS without the serial port: the disk is /dev/rdiskN. Without access to it, Scope() shows the system
 password dialog (authopen); it also unmounts the DS213 volume, since macOS refuses
 raw writes to a mounted disk. Replugging the scope mounts it again.
 """
-import argparse, fcntl, glob, mmap, os, plistlib, re, socket, subprocess, sys, time
+import argparse, errno, fcntl, glob, mmap, os, plistlib, re, socket, subprocess, sys, time
 
 IS_MAC = sys.platform == "darwin"
 
@@ -291,6 +294,38 @@ def geometry(dev):
     return bs, total // bs, total
 
 
+def find_serial_ports():
+    """Serial ports of connected scopes; empty with firmware that has only the disk."""
+    pattern = "/dev/cu.usbmodemDS213*" if IS_MAC else "/dev/serial/by-id/*_DS213????????-if*"
+    return sorted(glob.glob(pattern))
+
+
+def is_serial_port(dev):
+    return re.match(r"/dev/(cu\.|tty|serial/)", dev) is not None
+
+
+def open_scope(dev=None):
+    """The scope over its serial port or, with older firmware, over the USB disk.
+    dev: a serial port or a disk; by default whichever is found, the port first."""
+    ports = find_serial_ports() if dev is None else [dev] if is_serial_port(dev) else []
+    if not ports:
+        return Scope(dev)
+    if len(ports) > 1:
+        raise SystemExit(f"multiple scopes {ports}; pass dev=")
+    from ds213serial import SerialScope
+    try:
+        return SerialScope(ports[0])
+    except OSError as e:
+        # In use by another program, or (Linux) the udev rule is not installed yet. The disk
+        # still works; on macOS that would pop up a password dialog, so ask for it there.
+        if e.errno not in (errno.EBUSY, errno.EACCES):
+            raise
+        if not IS_MAC and find_scope_disk():
+            return Scope()
+        raise SystemExit(f"{ports[0]}: {e.strerror}. Close the other program using it (the GUI?)"
+                         f", or pass the scope's disk as --dev")
+
+
 class Scope:
     def __init__(self, dev=None):
         dev = dev or find_scope_disk()
@@ -370,6 +405,10 @@ class Scope:
             _mac_diskutil("mountDisk", self.dev)          # leave the volume as we found it
             raise
         self._last_seq = seq
+
+    def where(self):
+        return (f"{self.dev} bs={self.bs} blocks={self.amnt} "
+                f"cmdLBA={self.amnt-3} rspLBA={self.amnt-4}")
 
     def close(self):
         fd = getattr(self, "_rfd", None)
@@ -792,7 +831,7 @@ def _resolve_value(item, v):
 
 def main():
     ap = argparse.ArgumentParser(description="DS213 scope host control (Transport A')")
-    ap.add_argument("--dev"); ap.add_argument("--list", action="store_true")
+    ap.add_argument("--dev", help="serial port or disk (default: find it)"); ap.add_argument("--list", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
     s = sub.add_parser("set");  s.add_argument("item"); s.add_argument("value")
     s = sub.add_parser("seti"); s.add_argument("idx", type=int); s.add_argument("val", type=int)
@@ -842,8 +881,8 @@ def main():
             print(f"  {it}:", ", ".join(f"{i}:{n}" for i, n in enumerate(names)))
         return
 
-    sc = Scope(a.dev)
-    print(f"# {sc.dev} bs={sc.bs} blocks={sc.amnt} cmdLBA={sc.amnt-3} rspLBA={sc.amnt-4}")
+    sc = open_scope(a.dev)
+    print(f"# {sc.where()}")
     if a.cmd == "ping":
         print(sc.ping())
     elif a.cmd == "autoset":

@@ -5,7 +5,7 @@ The PC-side oscilloscope view (DESIGN.md goal 3). Serves a browser page with a
 live graticule + colored traces + the scope's own measurements, plus a full
 control panel that drives every menu item, the generator, autoscale, run/hold and
 the position/trigger side-knobs -- all over the existing USB control channel
-(ds213ctl.Scope, no new USB interface). Stdlib only (http.server): no Qt / Tk /
+(ds213ctl.open_scope: the serial port, or the USB disk on older firmware). Stdlib only (http.server): no Qt / Tk /
 Flask / numpy, so it runs anywhere Python does.
 
   python3 gui.py                 # drive the real device (auto-find /dev/sdX)
@@ -184,12 +184,12 @@ class LiveBackend:
         if self._dev_arg is not None:
             cands = [self._dev_arg]
         else:
-            found = ds213ctl.find_scope_disk()
+            found = ds213ctl.find_serial_ports() or ds213ctl.find_scope_disk()
             cands = found if isinstance(found, list) else ([found] if found else [])
         last = "no scope disk found"
         for d in cands:
             try:
-                sc = ds213ctl.Scope(d)
+                sc = ds213ctl.open_scope(d)
             except (SystemExit, OSError, ValueError) as e:
                 last = str(e); continue
             self.scope = sc
@@ -974,7 +974,7 @@ def page():
 def main():
     ap = argparse.ArgumentParser(description="DS213 scope live web GUI (stdlib only)")
     ap.add_argument("--synthetic", action="store_true", help="no hardware: fake signal")
-    ap.add_argument("--dev", help="block device (default: auto-find)")
+    ap.add_argument("--dev", help="serial port or disk (default: auto-find)")
     ap.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")
     ap.add_argument("--port", type=int, default=8213, help="port (default 8213)")
     a = ap.parse_args()

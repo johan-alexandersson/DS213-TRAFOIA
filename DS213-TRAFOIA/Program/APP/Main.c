@@ -66,6 +66,7 @@
 *******************************************************************************/
 #include "Sys.h"
 #include "DS213Bios.h"
+#include "Serial.h"                                   // project: USB serial port
 #include "Control.h"                                  // project: host/LLM control hook
 
 
@@ -106,6 +107,7 @@ void main(void)
   
   Hw.pDevInit(USBDISK);
   Hw.pDevInit(USB_DEV);
+  SerialInit();                                    // project: before the PC can open the port
   USB_Init();
   AppDiskInit();
   InitFatParam();

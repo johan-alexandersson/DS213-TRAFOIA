@@ -17,8 +17,9 @@ pin map and image here assumes DS213 hardware.
 - `DS213-TRAFOIA/` — **the product.** OEM scope from source + control channel. Self-contained
   (own `Libraries/`, `Makefile`, `STM32F103VCT6_APP.ld`); depends on nothing else in the repo.
   - `Program/APP/Control.c` — host command/response hook + front-panel long-press actions.
+  - `Program/APP/Serial.c` — USB serial port beside the disk, carrying the same commands.
   - `Program/APP/Decode.c` — on-device logic capture + UART/SPI/I2C decoders (K3 long-press modal).
-  - `host/` — PC tools: `ds213ctl.py` (the `Scope` class + CLI), `gui.py` (browser scope server; the page is
+  - `host/` — PC tools: `ds213ctl.py` (the `Scope` class + CLI), `ds213serial.py` (the same over the serial port), `gui.py` (browser scope server; the page is
     `gui_page.html`, one dependency-free file),
     `mcp_factory.py` (LLM/MCP surface), `screenshot.py`, `plot_csv.py` (plot a recorded
     waveform CSV; `--view screen` overlays frames into one LCD-comparable sweep),
@@ -59,7 +60,7 @@ python3 DS213-TRAFOIA/host/test_wire.py                  # device-free assertion
 ```
 
 - **No sudo** once `DS213-TRAFOIA/host/99-ds213.rules` is installed (udev rw on `0483:5720`).
-- **macOS**: `Scope` finds `/dev/rdiskN` via `ioreg`, unmounts the volume, and opens it directly or through
+- **macOS**: the serial port needs nothing. Without it, `Scope` finds `/dev/rdiskN` via `ioreg`, unmounts the volume, and opens it directly or through
   `authopen` (password dialog; `sudo chown "$USER" /dev/rdiskN` per replug avoids it). It refuses to write
   unless the response sector already carries `DS213RSP`. Flashing: `docs/INSTALL.md` ("On macOS").
 - `selftest.py` is the live regression suite — run it after any control-surface change (unattended,
@@ -77,10 +78,18 @@ python3 DS213-TRAFOIA/host/test_wire.py                  # device-free assertion
 
 ## Control channel (`Program/APP/Control.c` + `host/ds213ctl.py`)
 
-Command/response over a **reserved sector of the USB mass-storage disk** — no new USB descriptor, so no
-enumeration risk. Hooks in `AppDisk.c` (`ControlDiskWrite`/`ControlDiskRead`). Mailbox LBAs on the
-8 MB disk: cmd `blkcount-3`, rsp `blkcount-4` (firmware reports `SectorAmnt` as the LAST LBA, so the
-Linux block count = firmware `SectorAmnt + 1`).
+The same commands arrive two ways; `ds213ctl.open_scope()` picks one:
+
+- **USB serial port** (`Program/APP/Serial.c`, `host/ds213serial.py`) — used when the firmware has it. CDC ACM
+  beside the disk on endpoints 3 and 4, named `DS213` + 8 hex digits. Commands are ASCII lines, replies are
+  messages with a 16-byte header (`Serial.h`). No password on macOS; the disk stays mounted. One program at a
+  time: on Linux a second one falls back to the disk, on macOS it gets a "busy" message.
+- **Reserved sector of the USB mass-storage disk** — older firmware, or `--dev <disk>`. Hooks in `AppDisk.c`
+  (`ControlDiskWrite`/`ControlDiskRead`). Mailbox LBAs on the 8 MB disk: cmd `blkcount-3`, rsp `blkcount-4`
+  (firmware reports `SectorAmnt` as the LAST LBA, so the Linux block count = firmware `SectorAmnt + 1`).
+
+USB buffer memory is 512 bytes and full up to `0x1C8` (`USB_conf.h`). A mistake in the descriptors can stop the
+scope from being recognised at all; DFU still works then.
 
 Command set:
 - `SET`/`GET <idx> <val>` — any `Menu[]` item (host names every enum in `ds213ctl.py` VALUES).

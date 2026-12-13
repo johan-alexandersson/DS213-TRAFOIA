@@ -9,7 +9,7 @@
 #define Mass_Storage_GetConfiguration          NOP_Process
 /* #define Mass_Storage_SetConfiguration          NOP_Process*/
 #define Mass_Storage_GetInterface              NOP_Process
-#define Mass_Storage_SetInterface              NOP_Process
+void Mass_Storage_SetInterface(void);      /* project: resets the serial data toggles */
 #define Mass_Storage_GetStatus                 NOP_Process
 /* #define Mass_Storage_ClearFeature              NOP_Process*/
 #define Mass_Storage_SetEndPointFeature        NOP_Process

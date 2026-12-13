@@ -1,0 +1,35 @@
+/********************* DS213 two-fold-scope project addition *******************
+  Serial.h - USB serial port (CDC ACM) beside the USB disk.
+
+  Commands: one ASCII line each, the same verbs as the disk channel (Control.c).
+  Messages to the PC: a 16-byte header, then the body.
+     bytes 0..2   A5 'D' 'S'
+     byte  3      type: 'R' reply
+     bytes 4..7   u32 length of the body
+     bytes 8..11  u32 number   ('R': response sequence)
+     bytes 12..15 u32 extra    ('R': 0)
+  'R' body: 112 bytes of result text (NUL-padded), then the extended payload.
+
+  NOTE: include AFTER "Sys.h".
+*******************************************************************************/
+#ifndef __SERIAL_H
+#define __SERIAL_H
+
+  #define CLOCK() (DWT->CYCCNT)              // free-running 72 MHz counter
+  #define MS      72000u                     // clock cycles per millisecond
+
+  // USB_prop.c, in the USB interrupt
+  void SerialUsbReset(void);
+  void SerialOpen(u8 On);                    // DTR: the PC opened or closed the port
+  u8  *SerialLineCoding(u16 Length);
+
+  // main loop
+  void SerialInit(void);                     // before USB_Init()
+  void SerialPoll(void);                     // gives up on a PC that stopped reading
+  const char *SerialLine(void);              // a complete command, or 0
+  void SerialLineDone(void);                 // ready for the next command
+  int  SerialReplyBusy(void);                // the payload buffer is still being sent
+  void SerialReply(const char *Txt, u32 Seq, const u8 *Ext, u32 Len);
+
+#endif
+/********************************* END OF FILE ********************************/

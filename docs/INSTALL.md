@@ -15,7 +15,8 @@ the differences in [On macOS](#on-macos); Windows host tooling is partial (a Win
 | Recovery only | a **J-Link / ST-Link** SWD probe |
 
 The DS213 shows up as a USB mass-storage disk (`0483:5720`, "MiniWare"/"8MB Disk"). The host tools talk
-to it through a reserved sector of that disk — **no special driver, no extra USB interface.**
+to it through a USB serial port beside that disk, or through a reserved sector of the disk on firmware without
+the port. **No special driver.**
 
 ## 1. USB access without sudo (one time)
 
@@ -23,7 +24,8 @@ to it through a reserved sector of that disk — **no special driver, no extra U
 sudo cp DS213-TRAFOIA/host/99-ds213.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
-This grants your user read/write on the scope's block device. Without it, run the host tools with `sudo`.
+This grants your user (in group `plugdev`) read/write on the scope's disk and serial port. Copy it again if you
+installed it before the serial port was added: older versions covered only the disk. Without it, run the host tools with `sudo`.
 
 ## 2. Flash the firmware
 
@@ -56,7 +58,10 @@ ls /Volumes/DFU*                             # A.RDY = accepted, A.ERR = rejecte
 ```
 Check for `A.RDY` before power-cycling: "Finished writing" only means the Mac sent the file.
 
-**Control.** There is no udev rule to install. The tools find the scope themselves, unmount its `DS213`
+**Control.** With the serial port there is nothing to set up, no password, and the `DS213` volume stays mounted.
+One program can use the port at a time.
+
+Firmware without the port is driven through the disk. The tools find the scope themselves, unmount its `DS213`
 volume while they use it (replug to mount it again), and show the macOS password dialog to open the raw
 disk. To avoid a dialog per command, run this after each replug or scope restart:
 ```bash
@@ -119,6 +124,8 @@ scope's 8 MB FAT disk so they travel with the device — but they still need Pyt
 ## Troubleshooting
 
 - **`scope disk not found`** → not plugged in / not flashed with this firmware / udev rule missing (try sudo).
+- **`Resource busy`** → another program, usually the GUI, holds the scope's serial port. Close it.
+- **`the scope does not answer`** → turn **PCLink** on in the scope's settings menu, or leave its decoder screen.
 - **`no control channel` (macOS)** → the scope answers as a disk but not as this firmware: flash it, or turn
   **PCLink** on in the scope's settings menu.
 - **`error -71` / flaky enumeration** → J-Link leads attached. Remove them.

@@ -5,7 +5,8 @@
   set Menu[Item].Val + flag UPDT, and UpdtMainMenu() calls CtrlUpdate() which
   applies it to hardware and redraws -- exactly what an encoder/keypress does.
 
-  Transport A' (no new USB descriptor -> no enumeration risk):
+  Two ways in, with the same commands: the USB serial port (Serial.c), and
+  Transport A', which hides in the USB disk and needs no extra USB interface:
     * Host WRITES a reserved disk sector  -> ControlDiskWrite() captures a command.
     * Host READS  a reserved disk sector  -> ControlDiskRead() returns the result.
   PollControl() (main loop) parses commands and produces responses.
@@ -87,6 +88,7 @@
 *******************************************************************************/
 #include "Sys.h"
 #include "Control.h"
+#include "Serial.h"
 #include "Decode.h"                 /* project: on-device logic/protocol decoder */
 #include "Calibrat.h"               /* project: Correction() zero-offset auto-cal  */
 
@@ -290,7 +292,7 @@ static void FrameReply(const char *cmd)
 }
 void PollFrame(void)
 {
-  if (gCmdReady && Pop[SPCL].Val && memcmp((const char *)gCmdBuf, "FRM", 3) == 0) {
+  if (gCmdReady && Pop[SPCL].Val && !SerialReplyBusy() && memcmp((const char *)gCmdBuf, "FRM", 3) == 0) {
     FrameReply((const char *)gCmdBuf); gCmdReady = 0;
   }
 }
@@ -790,8 +792,17 @@ void PollControl(void)
     else if (k == 3) DecodeMode();                   /* hold Ch   -> logic decode*/
   }
 #if CONTROL_HOST
-  if (!Pop[SPCL].Val) { gCmdReady = 0; return; }   /* PC link OFF -> ignore host */
-  if (gCmdReady) { ApplyCommand((const char *)gCmdBuf); gCmdReady = 0; }
+  if (!Pop[SPCL].Val) { gCmdReady = 0; SerialLineDone(); return; }   /* PC link OFF -> ignore host */
+  SerialPoll();
+  if (!SerialReplyBusy()) {                        /* a serial reply is sent straight from gExtBuf */
+    const char *line;
+    if (gCmdReady) { ApplyCommand((const char *)gCmdBuf); gCmdReady = 0; }
+    else if ((line = SerialLine()) != 0) {
+      gExtLen = 0; ApplyCommand(line);
+      SerialReply((const char *)gRspBuf, gRspSeq, (const u8 *)gExtBuf, gExtLen);
+      SerialLineDone();
+    }
+  }
 #endif
 #if CONTROL_DEMO
   static u16 lastSec; static u8 init;

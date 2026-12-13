@@ -8,9 +8,9 @@ const u8 MASS_DeviceDescriptor[MASS_SIZ_DEVICE_DESC] ={
     0x01,   /* bDescriptorType */
     0x00,   /* bcdUSB, version 2.00 */
     0x02,
-    0x00,   /* bDeviceClass : each interface define the device class */
-    0x00,   /* bDeviceSubClass */
-    0x00,   /* bDeviceProtocol */
+    0xEF,   /* project: composite device with interface association */
+    0x02,   /* bDeviceSubClass */
+    0x01,   /* bDeviceProtocol */
     0x40,   /* bMaxPacketSize0 0x40 = 64 */
     0x83,   /* idVendor     (0483) */
     0x04,
@@ -32,7 +32,7 @@ const u8 MASS_ConfigDescriptor[MASS_SIZ_CONFIG_DESC] ={
     0x02,   /* bDescriptorType: Configuration */
     MASS_SIZ_CONFIG_DESC,
     0x00,
-    0x01,   /* bNumInterfaces: 1 interface */
+    0x03,   /* bNumInterfaces: disk + serial control + serial data */
     0x01,   /* bConfigurationValue: */
     /*      Configuration value */
     0x00,   /* iConfiguration: */
@@ -69,8 +69,19 @@ const u8 MASS_ConfigDescriptor[MASS_SIZ_CONFIG_DESC] ={
     0x02,   /*Bulk endpoint type */
     0x40,   /*Maximum packet size (64 bytes) */
     0x00,
-    0x00     /*Polling interval in milliseconds*/
-    /*32*/
+    0x00,    /*Polling interval in milliseconds*/
+    /* 32: project: serial port (CDC ACM) */
+    8, 0x0B, 1, 2, 0x02, 0x02, 0x00, 5,             /* association: interfaces 1 and 2 */
+    9, 0x04, 1, 0, 1, 0x02, 0x02, 0x00, 5,          /* interface 1: control            */
+    5, 0x24, 0x00, 0x10, 0x01,                      /*   header, CDC 1.10              */
+    5, 0x24, 0x01, 0x00, 2,                         /*   call management               */
+    4, 0x24, 0x02, 0x02,                            /*   line coding and DTR           */
+    5, 0x24, 0x06, 1, 2,                            /*   union: control 1, data 2      */
+    7, 0x05, 0x84, 0x03, 8, 0, 255,                 /*   notify, never used            */
+    9, 0x04, 2, 0, 2, 0x0A, 0x00, 0x00, 0,          /* interface 2: data               */
+    7, 0x05, 0x83, 0x02, 64, 0, 0,                  /*   to the PC                     */
+    7, 0x05, 0x03, 0x02, 64, 0, 0                   /*   from the PC                   */
+    /*98*/
   };
 const u8 MASS_StringLangID[MASS_SIZ_STRING_LANGID] ={
     MASS_SIZ_STRING_LANGID,
@@ -97,12 +108,18 @@ u8 MASS_StringSerial[MASS_SIZ_STRING_SERIAL] ={
     MASS_SIZ_STRING_SERIAL,
     0x03,
     // Serial number//
-    'S', 0, 'T', 0, 'M', 0, '3', 0, '2', 0, '1', 0, '0', 0
+    'D', 0, 'S', 0, '2', 0, '1', 0, '3', 0,
+    '0', 0, '0', 0, '0', 0, '0', 0, '0', 0, '0', 0, '0', 0, '0', 0
   };
 const u8 MASS_StringInterface[MASS_SIZ_STRING_INTERFACE] ={
     MASS_SIZ_STRING_INTERFACE,
     0x03,
     // Interface 0: "ST Mass" //
     'S', 0, 'T', 0, ' ', 0, 'M', 0, 'a', 0, 's', 0, 's', 0
+  };
+const u8 MASS_StringPort[MASS_SIZ_STRING_PORT] ={      // project: name of the serial port
+    MASS_SIZ_STRING_PORT,
+    0x03,
+    'D', 0, 'S', 0, '2', 0, '1', 0, '3', 0, ' ', 0, 'S', 0, 'c', 0, 'o', 0, 'p', 0, 'e', 0
   };
 /*********************************  END OF FILE  ******************************/

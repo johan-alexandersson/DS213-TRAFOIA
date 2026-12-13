@@ -6,11 +6,11 @@ change via read-back. No screen-watching required. Restores the timebase it
 found. Exit 0 = all pass, 1 = failure.
 
 Run:  ds213ctl with rw access to the disk (udev rule or sudo).
-      python3 host/selftest.py        (or: sudo python3 host/selftest.py)
+      python3 host/selftest.py [serial port or disk]
 """
 import sys, time
 sys.path.insert(0, __import__("os").path.dirname(__file__))
-from ds213ctl import Scope, ITEMS, VALUES, ITEM_META, meas_value
+from ds213ctl import open_scope, ITEMS, VALUES, ITEM_META, meas_value
 
 PASS, FAIL = 0, 0
 def check(name, ok, detail=""):
@@ -21,8 +21,8 @@ def check(name, ok, detail=""):
 
 
 def main():
-    sc = Scope()
-    print(f"# device {sc.dev}  cmdLBA={sc.amnt-3} rspLBA={sc.amnt-4}")
+    sc = open_scope(*sys.argv[1:2])
+    print(f"# device {sc.where()}")
 
     # 1. liveness
     try:

@@ -10,10 +10,10 @@ descriptor). That means the host needs **read/write access to the scope block de
 (typically /dev/sdb): install the udev rule `host/99-ds213.rules`, or run with sudo.
 
 The device is a single shared resource accessed via raw block I/O, so each tool below
-constructs a *fresh* `Scope()` per call and does not hold the device open between calls.
+opens the scope afresh (`open_scope()`) per call and does not hold the device open between calls.
 The no-device / permission-denied case is reported as an error payload rather than crashing.
 
-Tools (each constructs a fresh Scope() and reports errors as a payload):
+Tools (each opens the scope afresh and reports errors as a payload):
   scope_ping              -- liveness check (expects "PONG")
   scope_list_items        -- dump ITEMS / VALUES / META so the LLM knows what it can drive
   scope_get               -- read one menu item (by name, e.g. "TIM", or index)
@@ -55,7 +55,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from ds213ctl import Scope, ITEMS, VALUES, ITEM_META, meas_value  # noqa: E402
+from ds213ctl import open_scope, ITEMS, VALUES, ITEM_META, meas_value  # noqa: E402
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
@@ -73,7 +73,11 @@ def device():
     which callers convert to an error payload via `_err`.
     """
     with _device_lock:
-        yield Scope()
+        scope = open_scope()
+        try:
+            yield scope
+        finally:
+            scope.close()
 
 
 def _err(exc: Exception) -> dict:
@@ -81,7 +85,7 @@ def _err(exc: Exception) -> dict:
     msg = str(exc) or exc.__class__.__name__
     out = {"ok": False, "error": msg}
     if isinstance(exc, PermissionError) or "Permission" in msg:
-        out["hint"] = ('need rw on the scope block device -- on macOS run: '
+        out["hint"] = ('firmware without the serial port: need rw on the scope disk -- on macOS run: '
                        'sudo chown "$USER" /dev/rdiskN (again after each replug)'
                        if sys.platform == "darwin" else
                        "need rw on the scope block device -- install host/99-ds213.rules "

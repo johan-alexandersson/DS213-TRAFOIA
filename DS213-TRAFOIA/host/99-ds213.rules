@@ -7,3 +7,5 @@
 #   sudo udevadm control --reload-rules && sudo udevadm trigger
 # (replug the device or power-cycle the scope afterwards)
 SUBSYSTEM=="block", SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5720", GROUP="plugdev", MODE="0660"
+# The serial port of the scope; ModemManager must not send it modem commands.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5720", GROUP="plugdev", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1"

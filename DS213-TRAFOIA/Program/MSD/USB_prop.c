@@ -6,6 +6,7 @@
 #include "USB_bot.h"
 #include "USB_prop.h"
 #include "USB_lib.h"
+#include "Serial.h"
 
 u32 Max_Lun = 0;
 
@@ -43,12 +44,13 @@ ONE_DESCRIPTOR Config_Descriptor ={
     (u8*)MASS_ConfigDescriptor,
     MASS_SIZ_CONFIG_DESC
   };
-ONE_DESCRIPTOR String_Descriptor[5] ={
+ONE_DESCRIPTOR String_Descriptor[6] ={
     {(u8*)MASS_StringLangID, MASS_SIZ_STRING_LANGID},
     {(u8*)MASS_StringVendor, MASS_SIZ_STRING_VENDOR},
     {(u8*)MASS_StringProduct, MASS_SIZ_STRING_PRODUCT},
     {(u8*)MASS_StringSerial, MASS_SIZ_STRING_SERIAL},
     {(u8*)MASS_StringInterface, MASS_SIZ_STRING_INTERFACE},
+    {(u8*)MASS_StringPort, MASS_SIZ_STRING_PORT},
   };
 
 /*******************************************************************************
@@ -91,6 +93,7 @@ void MASS_Reset()
   SetEPRxCount(ENDP2, Device_Property.MaxPacketSize);
   SetEPRxStatus(ENDP2, EP_RX_VALID);
   SetEPTxStatus(ENDP2, EP_TX_DIS);
+  SerialUsbReset();                  // project: endpoints 3 and 4
 
   SetEPRxCount(ENDP0, Device_Property.MaxPacketSize);
   SetEPRxValid(ENDP0);
@@ -112,14 +115,23 @@ void Mass_Storage_SetConfiguration(void)
     bDeviceState = CONFIGURED; // Device configured
     ClearDTOG_TX(ENDP1);
     ClearDTOG_RX(ENDP2);
+    ClearDTOG_TX(ENDP3); ClearDTOG_RX(ENDP3);
     Bot_State = BOT_IDLE;      // set the Bot state machine to the IDLE state
   }
 }
 /*******************************************************************************
   Mass_Storage_ClearFeature: Handle the ClearFeature request.
 *******************************************************************************/
+void Mass_Storage_SetInterface(void)     // project: the data interface was (re)selected
+{
+  if (pInformation->USBwIndex0 == 2) { ClearDTOG_TX(ENDP3); ClearDTOG_RX(ENDP3); }
+}
 void Mass_Storage_ClearFeature(void)
 {
+  if ((pInformation->USBwIndex0 & 0x7F) == ENDP3) {    // project: not a disk endpoint
+    if (pInformation->USBwIndex0 & 0x80) ClearDTOG_TX(ENDP3); else ClearDTOG_RX(ENDP3);
+    return;
+  }
   /* when the host send a CBW with invalid signature or invalid length the two
      Endpoints (IN & OUT) shall stall until receiving a Mass Storage Reset    */
   if (CBW.dSignature != BOT_CBW_SIGNATURE)
@@ -159,6 +171,9 @@ RESULT MASS_Data_Setup(u8 RequestNo)
       && (pInformation->USBwIndex == 0) && (pInformation->USBwLength == 0x01))
   {
     CopyRoutine = Get_Max_Lun;
+  } else if ((Type_Recipient == (CLASS_REQUEST | INTERFACE_RECIPIENT))
+      && (pInformation->USBwIndex0 == 1) && (RequestNo == 0x20 || RequestNo == 0x21)) {
+    CopyRoutine = SerialLineCoding;     // project: set / get line coding, stored only
   } else   return USB_UNSUPPORT;
   if (CopyRoutine == NULL)  return USB_UNSUPPORT;
   pInformation->Ctrl_Info.CopyData = CopyRoutine;
@@ -181,6 +196,10 @@ RESULT MASS_NoData_Setup(u8 RequestNo)
     Bot_State = BOT_IDLE;
     return USB_SUCCESS;
   }
+  if ((Type_Recipient == (CLASS_REQUEST | INTERFACE_RECIPIENT)) && (pInformation->USBwIndex0 == 1)) {
+    if (RequestNo == 0x22) { SerialOpen(pInformation->USBwValue0 & 1); return USB_SUCCESS; }   // project: DTR
+    if (RequestNo == 0x23) return USB_SUCCESS;                                                 // break
+  }
   return USB_UNSUPPORT;
 }
 /*******************************************************************************
@@ -190,7 +209,7 @@ RESULT MASS_NoData_Setup(u8 RequestNo)
 RESULT MASS_Get_Interface_Setting(u8 Interface, u8 AlternateSetting)
 {
   if (AlternateSetting > 0)  return USB_UNSUPPORT;// in this application we don't have AlternateSetting
-  else if (Interface > 0)  return USB_UNSUPPORT;  // in this application we have only 1 interfaces
+  else if (Interface > 2)  return USB_UNSUPPORT;  // project: disk, serial control, serial data
   return USB_SUCCESS;
 }
 /*******************************************************************************
@@ -233,27 +252,8 @@ Get_SerialNum :   Create the serial number string descriptor.
 *******************************************************************************/
 void Get_SerialNum(void)
 {
-  u32 Device_Serial0, Device_Serial1, Device_Serial2;
-
-   Device_Serial0 = *(vu32*)(0x1FFFF7E8);
-   Device_Serial1 = *(vu32*)(0x1FFFF7EC);
-   Device_Serial2 = *(vu32*)(0x1FFFF7F0);
-
-  if (Device_Serial0 != 0){
-    MASS_StringSerial[ 2] = (u8)( Device_Serial0 & 0x000000FF);
-    MASS_StringSerial[ 4] = (u8)((Device_Serial0 & 0x0000FF00) >> 8);
-    MASS_StringSerial[ 6] = (u8)((Device_Serial0 & 0x00FF0000) >> 16);
-    MASS_StringSerial[ 8] = (u8)((Device_Serial0 & 0xFF000000) >> 24);
-
-    MASS_StringSerial[10] = (u8)( Device_Serial1 & 0x000000FF);
-    MASS_StringSerial[12] = (u8)((Device_Serial1 & 0x0000FF00) >> 8);
-    MASS_StringSerial[14] = (u8)((Device_Serial1 & 0x00FF0000) >> 16);
-    MASS_StringSerial[16] = (u8)((Device_Serial1 & 0xFF000000) >> 24);
-
-    MASS_StringSerial[18] = (u8)( Device_Serial2 & 0x000000FF);
-    MASS_StringSerial[20] = (u8)((Device_Serial2 & 0x0000FF00) >> 8);
-    MASS_StringSerial[22] = (u8)((Device_Serial2 & 0x00FF0000) >> 16);
-    MASS_StringSerial[24] = (u8)((Device_Serial2 & 0xFF000000) >> 24);
-  }
+  /* project: "DS213" + a readable hash of the chip ID; it becomes the port name */
+  u32 id = *(vu32*)(0x1FFFF7E8) ^ (*(vu32*)(0x1FFFF7EC) * 31) ^ (*(vu32*)(0x1FFFF7F0) * 131), i;
+  for (i = 0; i < 8; i++) MASS_StringSerial[12+2*i] = "0123456789ABCDEF"[(id >> (28-4*i)) & 15];
 }
 /*********************************  END OF FILE  ******************************/

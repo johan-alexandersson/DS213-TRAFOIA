@@ -6,12 +6,13 @@ runs the host parser over them. This pins the host<->firmware contract WITHOUT a
 device or a reflash, so the CAP (G3b) parsing is verified before hardware is
 available. Run:  python3 host/test_wire.py   (exit 0 = all pass).
 """
-import sys, os, plistlib
+import sys, os, plistlib, pty, struct, threading, tty
 sys.path.insert(0, os.path.dirname(__file__))
 from ds213ctl import (RSP_MAGIC, CAP_OFF, CAP_LEN, NODATA, parse_cap_response,
                       parse_meas_response, meas_value, parse_frame, FRM_LEN, ITEMS,
                       parse_ioreg_disks, mac_scope_disks)
 import gui
+from ds213serial import SerialScope
 
 BS = 512
 PASS = FAIL = 0
@@ -186,6 +187,41 @@ def main():
         live.conn, live._io = {"state": "live"}, lambda fn, default: fn(fs)
         live.read_traces(); live.read_menu(["TIM"]); live.read_meas(); live.read_traces()
         check(f"GUI round, {'new' if new else 'older'} firmware", fs.log == want, str(fs.log))
+
+    # ---- serial port: a fake scope on a pseudo terminal ----
+    def message(kind, num, extra, body):
+        return b"\xa5DS" + kind + struct.pack("<III", len(body), num, extra) + body
+
+    def reply(num, text, payload=b""):
+        return message(b"R", num, 0, text.encode().ljust(112, b"\0") + payload)
+
+    master, slave = pty.openpty()
+    tty.setraw(master)
+
+    def fake_scope():
+        n, buf = 0, b""
+        while True:
+            try: buf += os.read(master, 100)
+            except OSError: return
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                if not line: continue
+                n += 1; line = line.decode()
+                out = {"PING": reply(n, "PONG"),
+                       "GET 10": b"noise\xa5DS" + reply(n, "VAL 9 1") + reply(n, "VAL 10 6"),
+                       "FRM 1": reply(n, "FRM 1 7", bytes(pay)),
+                       "CAP 0": reply(n, f"CAP 0 {CAP_LEN}", track)}.get(line, reply(n, "ERR cmd"))
+                for i in range(0, len(out), 700): os.write(master, out[i:i + 700])
+    threading.Thread(target=fake_scope, daemon=True).start()
+    ser = SerialScope(os.ttyname(slave))
+    check("serial: noise and a late reply are skipped", ser.get("TIM") == 6 and ser.damaged > 0, f"{ser.damaged}")
+    check("serial: payloads arrive whole", bytes(ser.capture(0)) == track and ser.frame(meas=True) == {**f, "cap": 7})
+    try: ser.get("CPA"); check("serial: ERR raises", False)
+    except ValueError: check("serial: ERR raises", True)
+    check("serial: command() returns ERR", ser.command("BOGUS") == "ERR cmd")
+    ser.close()
+    try: ser.ping(); check("serial: closed port raises", False)
+    except OSError: check("serial: closed port raises", True)
 
     png = gui.lcd_png([[0x001F, 0xF800], [0x07E0, 0]])          # bottom row first, BGR565
     import zlib

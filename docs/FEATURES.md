@@ -54,8 +54,9 @@ UART defaults to 9600 8N1; AUTO baud, SPI (CLK/MOSI/MISO/CS) and I2C (START/STOP
 
 ## 3. Full remote control (the control channel)
 
-Command/response over a **reserved sector of the USB mass-storage disk** — no new USB descriptor, no
-driver, no enumeration risk. From `ds213ctl.py` / the `Scope` class:
+Commands and replies travel over a **USB serial port** beside the scope's disk. Opening it needs no driver and, on
+macOS, no password. Firmware without the port is driven through a **reserved sector of the USB disk** instead, with
+the same commands. From `ds213ctl.py` / the `Scope` class:
 
 - `set`/`get` **any** menu item (named enums: `set OUT SQR`, `set TIM 1mS`, `set CPA AC10`).
 - `measure` — the scope's own Vpp/Vmax/Vmin/Vavg/Vrms + Frq/Cyc/Duty/TwH/TwL.
