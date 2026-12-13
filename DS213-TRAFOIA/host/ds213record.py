@@ -102,14 +102,16 @@ class Recording:
         self._scope.on_block = None
         self._scope._exchange("REC", "OK", args=["REC"])
 
-    def csv_rows(self):
-        """Header, then time, A and B in volts and C and D; empty cells where a sample is lost."""
+    def csv_rows(self, first=0, last=None):
+        """Header, then time, A and B in volts and C and D for samples first..last-1; empty
+        cells where a sample is lost."""
         yield "Time(s),CHA(V),CHB(V),CHC,CHD"
-        ends = [i for i, _ in self.changes[1:]] + [len(self.a)]
+        last = len(self.a) if last is None else min(last, len(self.a))
+        ends = [i for i, _ in self.changes[1:]] + [last]
         for (start, s), end in zip(self.changes, ends):
             va, vb = volts_per_step(s["menu"], "A"), volts_per_step(s["menu"], "B")
             ya, yb = s["yn"][:2]
-            for i in range(start, end):
+            for i in range(max(start, first), min(end, last)):
                 a, b, d = self.a[i], self.b[i], self.digital[i]
                 yield (f"{i / self.rate:.7f},{'' if a == LOST else f'{(a - ya) * va:.5g}'},"
                        f"{'' if b == LOST else f'{(b - yb) * vb:.5g}'},"

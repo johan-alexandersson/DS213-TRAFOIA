@@ -687,6 +687,7 @@ function buildHead() {
   const tabs = [['scope','wave','Oscilloscope'],['decode','dec','Decoder'],['gen','gen','Generator']];
   $('#tabs').append(...tabs.map(([id, i, t]) => h('button', { role:'radio', 'data-tab':id, onclick:() => { P.tab = id; if (id !== 'decode') stream = false; keep(); sync(); } }, icon(i), t)));
   on(() => { for (const [id] of tabs) { $('#v-' + id).hidden = P.tab !== id; $(`[data-tab=${id}]`).setAttribute('aria-checked', P.tab === id); } });
+  $('#tabs').append(h('button', { title:'Record without gaps and scroll back', onclick:() => { location.href = '/roll'; } }, icon('hist'), 'Roll'));
   $('#shot').append(icon('cam')); $('#shot').setAttribute('aria-label', 'Scope screen'); $('#shot').onclick = screenShot;
   const themes = [['system','System'],['midnight','Midnight'],['ink','Ink'],['paper','Paper'],['sand','Sand']];
   $('#m-more').append(h('div', { class:'mh' }, 'On the scope'), mi('Auto set', 'Runs on the scope itself', () => action('/api/fw_autoset', 'Auto set on the scope…')),
@@ -732,7 +733,7 @@ async function loop() {
       if (up && !stream) { const id = ids[next++ % ids.length], t = performance.now(); takeMenu(await getJSON('/api/menu?items=' + id), t); } 
       if (!up) wait = Math.max(wait, 700); else if (P.tab !== 'scope') wait = Math.max(wait, 200);
       const s = CONN?.state;
-      setStatus(s === 'synthetic' ? 'Synthetic signal' : s === 'rebooting' ? 'Restarting…' : s === 'disconnected' ? 'Not connected, searching…' : 'Connected', s === 'disconnected' ? 'err' : s === 'rebooting' ? 'busy' : 'live');
+      setStatus(s === 'synthetic' ? 'Synthetic signal' : s === 'recording' ? 'Recording in the Roll view' : s === 'rebooting' ? 'Restarting…' : s === 'disconnected' ? 'Not connected, searching…' : 'Connected', s === 'disconnected' ? 'err' : s === 'rebooting' || s === 'recording' ? 'busy' : 'live');
       $('#status').title = CONN?.msg || '';
       $('#fps').textContent = up && P.tab === 'scope' && frames.length > 1 ? `${((frames.length - 1) / (frames.at(-1) - frames[0]) * 1000).toFixed(1)} ${CONN.cap == null ? 'frames' : 'captures'}/s${CONN.lcd ? ` · scope screen ${CONN.lcd}/s` : ''}` : '';
     } catch (e) { setStatus('GUI server not answering', 'err'); wait = 1500; }

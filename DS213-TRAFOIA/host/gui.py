@@ -15,7 +15,8 @@ Flask / numpy, so it runs anywhere Python does.
 Then open http://127.0.0.1:8213 . Over the serial port the scope sends every capture with
 its settings by itself. Over the USB disk they come in one exchange (FRM), up to FRAME_RATE
 times a second. Older firmware needs one command for each, so the page is slower there.
-The page is gui_page.html.
+The page is gui_page.html. /roll (gui_roll.html) records without gaps and scrolls; it needs
+the serial port.
 Pairs with ds213ctl.py (CLI / API) and screenshot.py (static PNG of the same data).
 """
 from __future__ import annotations
@@ -34,6 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 import ds213ctl
+import ds213record
 from ds213ctl import ITEMS, VALUES, ITEM_META, MEAS_CH, NODATA, meas_value
 
 # Control items surfaced in the GUI panel (curated subset of ITEMS -- the live
@@ -141,7 +143,80 @@ def lcd_png(rows):
 # Backends: a live one wrapping Scope, and a hardware-free synthetic one. Both
 # expose the same surface; the HTTP layer never touches the device directly.
 # --------------------------------------------------------------------------- #
-class LiveBackend:
+class Roll:
+    """The Roll view's recording: at most one runs, and the last one is kept. A backend
+    supplies _record(rate), which starts one, and _record_end(rec)."""
+
+    LONGEST = 100_000_000                    # samples; 3 bytes each here, and again in the page
+    CHUNK = 400_000                          # most samples in one answer to the page
+    PAGE_GONE = 120.0                        # seconds; browsers wake hidden pages once a minute
+    QUIET = 4.0                              # seconds without a sample: the scope stopped
+    rec, rolling, roll_id, roll_msg, _asked = None, False, 0, "", 0.0
+
+    def roll_start(self, rate):
+        rate = float(rate)
+        if not 100 <= rate <= 200_000:
+            raise ValueError("A recording takes 100 to 200,000 samples per second")
+        self.roll_stop()
+        rec = self._record(rate)
+        if rec is None:
+            raise ValueError("The scope is not connected")
+        self.rec, self.rolling, self.roll_msg = rec, True, ""
+        self.roll_id += 1
+        self._asked = time.monotonic()
+        threading.Thread(target=self._watch_roll, args=(rec, self.roll_id), daemon=True).start()
+        return {"ok": True, "id": self.roll_id, "rate": rec.rate}
+
+    def roll_stop(self, msg="", number=None):
+        """Stop recording `number`, or whichever runs."""
+        rec = self.rec
+        if self.rolling and number in (None, self.roll_id):
+            self.rolling, self.roll_msg = False, msg
+            self._record_end(rec)
+        return {"ok": True}
+
+    def _watch_roll(self, rec, number):
+        """Ends a recording that nobody looks at, that the scope ended or that is full."""
+        had, since = 0, time.monotonic()
+        while self.rolling and self.rec is rec:
+            time.sleep(0.25)
+            n, now = len(rec.a), time.monotonic()
+            if n != had:
+                had, since = n, now
+            if now - self._asked > self.PAGE_GONE:
+                self.roll_stop("Stopped: the page was closed", number)
+            elif n >= self.LONGEST:
+                self.roll_stop("Stopped: the recording is full", number)
+            elif now - since > self.QUIET:
+                self.roll_stop("Stopped by the scope", number)
+
+    def roll_data(self, number, start):
+        """Samples from `start` on of recording `number` (from 0 if that is not the newest):
+        length of a JSON header, the header, then A, B and the digital bits."""
+        self._asked = time.monotonic()
+        rec, out, parts = self.rec, {"on": self.rolling, "msg": self.roll_msg, "conn": self.conn}, []
+        if rec:
+            start = max(0, start) if number == self.roll_id else 0
+            if self.rolling:
+                rec.wait(start + 1, 0.15)
+            with rec.cv:
+                end = min(len(rec.a), start + self.CHUNK)
+                parts = [bytes(part[start:end]) for part in (rec.a, rec.b, rec.digital)]
+                settings = rec.settings
+            out.update(id=self.roll_id, start=start, n=len(parts[0]), total=len(rec.a),
+                       rate=rec.rate, lost=rec.lost, lcd=rec.lcd)
+            if settings:
+                out.update(menu=settings["menu"], yn=settings["yn"])
+                if self.rolling:
+                    self._take_settings(settings)
+        head = json.dumps(out).encode()
+        return struct.pack("<I", len(head)) + head + b"".join(parts)
+
+    def _take_settings(self, settings):
+        pass
+
+
+class LiveBackend(Roll):
     """Serialised access to a real DS213 over the control channel, resilient to the
     device disappearing: the DS213 re-enumerates on a power blip (/dev/sdb<->sdc,
     transient size 0), so every device call runs under _io(), which transparently
@@ -223,7 +298,31 @@ class LiveBackend:
         except OSError:
             pass
         self.scope = None
+        self.rolling = False
         self.conn = {"state": "disconnected", "dev": None, "msg": str(e)}
+
+    def _record(self, rate):
+        def fn(s):
+            try:
+                rec = ds213record.Recording(s, rate)
+            except ValueError as e:          # _io would swallow it
+                return e
+            self.conn = {**self.conn, "state": "recording"}
+            return rec
+        rec = self._io(fn, None)
+        if isinstance(rec, ValueError):
+            raise ValueError("This scope's firmware cannot record. Flash the current one."
+                             if "rejected" in str(rec) else f"The Roll view cannot start: {rec}")
+        return rec
+
+    def _record_end(self, rec):
+        def fn(s):
+            if rec._scope is not s:          # reconnected since: nothing to end
+                return
+            self.conn = {**self.conn, "state": "live"}
+            rec.stop()
+            s.stream()
+        self._io(fn, None)
 
     def _io(self, fn, default):
         """Run fn(scope) under the lock, reconnecting first if needed. An OSError
@@ -291,7 +390,7 @@ class LiveBackend:
         self.menu.update(f["menu"])
         self.ypos = {"A": f["yn"][0], "B": f["yn"][1]}
         self.trig_src = "B" if f["src"]["V_T"] == 1 else "A"
-        if f["meas"]:
+        if f.get("meas"):
             self._meas, self._meas_at = f["meas"], self._frame_at
 
     def _read_stream(self, sc, reader):
@@ -314,6 +413,9 @@ class LiveBackend:
     def read_traces(self, reader="page"):
         """One trace frame. Each `reader` gets every streamed frame for itself."""
         sc = self.scope
+        if self.rolling:                         # the Roll view has the sampler: keep the picture
+            time.sleep(0.2)
+            return {nm: (self._shown or {}).get(nm, []) for nm in self._track_names()}
         if sc and self._streaming:
             return self._read_stream(sc, reader)
         names = self._track_names()
@@ -577,7 +679,43 @@ _HERTZ = ((1e6, "MHz"), (1e3, "KHz"), (1.0, "Hz"))
 _SECS = ((1.0, "S"), (1e-3, "mS"), (1e-6, "uS"), (1e-9, "nS"))
 
 
-class SyntheticBackend:
+class SyntheticRecording(ds213record.Recording):
+    """SyntheticBackend's signals, 1000 times slower: 10 Hz and 20 Hz suit a rolling trace."""
+
+    def __init__(self, backend, rate):
+        psc, arr = ds213record.divider(rate)
+        self.rate = ds213record.CLOCK / ((psc + 1) * (arr + 1))
+        self.a, self.b, self.digital = bytearray(), bytearray(), bytearray()
+        self.lost, self.lcd, self.changes = 0, None, []
+        self.cv = threading.Condition()
+        self._backend, self._start = backend, time.monotonic()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        be = self._backend
+        period = round(self.rate / 10)                     # of A, in samples
+        while self._backend:
+            time.sleep(0.03)
+            settings = {"menu": dict(be.menu), "yn": [be.ypos["A"], be.ypos["B"], 60, 20]}
+            with self.cv:
+                first = len(self.a)
+                n = int((time.monotonic() - self._start) * self.rate) - first
+                if not self.changes or self.changes[-1][1] != settings:
+                    self.changes.append((first, settings))
+                    self._cycle = [bytes(be._pixel(ch, i / period / 10e3) for i in range(period))
+                                   for ch in ("A", "B")]
+                for part, cycle in zip((self.a, self.b), self._cycle):
+                    at = first % period
+                    part += (cycle * (n // period + 2))[at:at + n]
+                self.digital += bytes((i * 80 // period & 1) | (i * 40 // period & 1) << 1
+                                      for i in range(first, first + n))
+                self.cv.notify_all()
+
+    def stop(self):
+        self._backend = None
+
+
+class SyntheticBackend(Roll):
     """No device: a 10 kHz sine (CH A) and a 20 kHz square (CH B) that respond to the
     controls -- ranges, positions, coupling, timebase, trigger, hold -- so the page can
     be built and demoed with nothing plugged in. Mirrors the live surface."""
@@ -596,6 +734,12 @@ class SyntheticBackend:
 
     label = "synthetic (no device)"
     conn = {"state": "synthetic", "dev": "synthetic", "msg": ""}
+
+    def _record(self, rate):
+        return SyntheticRecording(self, rate)
+
+    def _record_end(self, rec):
+        rec.stop()
 
     def read_menu(self, items=None):
         items = items or CONTROL_ITEMS
@@ -899,6 +1043,17 @@ def make_handler(backend):
             p = url.path
             if p == "/":
                 return self._send(200, page(), "text/html; charset=utf-8")
+            if p == "/roll":
+                return self._send(200, roll_page(), "text/html; charset=utf-8")
+            if p in ("/api/roll/data", "/api/roll/csv"):
+                q = {k: int(v[0]) for k, v in parse_qs(url.query).items()}
+                if p == "/api/roll/data":
+                    return self._send(200, backend.roll_data(q.get("id", 0), q.get("from", 0)),
+                                      "application/octet-stream")
+                if not backend.rec:
+                    return self._json({"error": "nothing recorded"}, 404)
+                rows = backend.rec.csv_rows(q.get("from", 0), q.get("to"))
+                return self._send(200, "\n".join(rows) + "\n", "text/csv")
             if p == "/api/meta":
                 return self._json({"backend": backend.label, "conn": backend.conn,
                                    **_meta(), **self._side()})
@@ -990,7 +1145,14 @@ def make_handler(backend):
             if path == "/api/decode":
                 return backend.decode(req.get("proto", "UART"),
                                       req.get("baud", "9600"), req.get("src", "A"))
+            if path == "/api/roll/start":
+                recorder.stop()
+                return backend.roll_start(req.get("rate", 10000))
+            if path == "/api/roll/stop":
+                return backend.roll_stop(number=req.get("id"))
             if path == "/api/record/start":
+                if backend.rolling:
+                    raise ValueError("The Roll view is recording")
                 return recorder.start(req.get("mode", "manual"),
                                       req.get("seconds", 10))
             if path == "/api/record/stop":
@@ -1001,12 +1163,18 @@ def make_handler(backend):
 
 
 # The page itself (HTML + CSS + JS in one file, no external assets).
-PAGE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui_page.html")
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def page():
-    with open(PAGE_FILE, encoding="utf-8") as f:
+def page(name="gui_page.html"):
+    with open(os.path.join(HERE, name), encoding="utf-8") as f:
         return f.read()
+
+
+def roll_page():
+    """The Roll view, with the main page's style sheet."""
+    css = page().split("<style>", 1)[1].split("</style>", 1)[0]
+    return page("gui_roll.html").replace("/*GUI CSS*/", css)
 
 
 def main():

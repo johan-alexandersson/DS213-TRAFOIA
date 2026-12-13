@@ -95,6 +95,11 @@ earlier design.
 **Generator** — eight waveforms and the scope's fixed frequencies. Type `10k` and it picks the nearest. Analog
 waveforms stop at 20 kHz, where the firmware's frequency table ends.
 
+**Roll** — records without gaps and scrolls as it goes, like a paper chart recorder. Drag to scroll back, zoom with the
+wheel, click the strip at the bottom to jump, and save what you see as CSV in volts. 1,000 to 60,000 samples/s; the
+scope's own screen slows down above 30,000. While it records, the other views stand still. It needs the serial port,
+and stops after 100 million samples (55 minutes at 30,000 samples/s).
+
 **Everywhere** — the camera button shows the scope's own screen (about 7 s, no Pillow needed). The ⋮ menu has
 on-scope auto set, centring, calibration, restart and the colour theme.
 

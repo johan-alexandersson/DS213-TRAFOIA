@@ -202,6 +202,32 @@ def main():
     def block(first, over, data):
         return message(b"G", first, len(data) // 3, struct.pack("<IHBx", 10000, over, 3) + sets + data)
 
+    # the Roll view, with the synthetic signals
+    import json
+    syn = gui.SyntheticBackend()
+    def roll(number, start):
+        b = syn.roll_data(number, start)
+        n = 4 + struct.unpack_from("<I", b)[0]
+        return json.loads(b[4:n]), b[n:]
+    num = syn.roll_start(10000)["id"]
+    syn.rec.wait(1000, 3)
+    head, body = roll(num, 600)
+    check("roll: samples from where the page is", head["on"] and head["start"] == 600
+          and len(body) == 3 * head["n"] > 0 and body[:head["n"]] == syn.rec.a[600:600 + head["n"]], str(head)[:200])
+    check("roll: another recording's number starts at 0", roll(num - 1, 600)[0]["start"] == 0)
+    syn.roll_stop(number=num - 1)
+    check("roll: a page stops only its own recording", syn.rolling)
+    syn.roll_stop(number=num)
+    head, body = roll(num, 0)
+    check("roll: stopped, and still there", not head["on"] and head["n"] == head["total"] >= 1000)
+    live._io = lambda fn, default: fn(fs)                                        # a scope on the disk channel
+    try: live.roll_start(10000); check("roll: says it needs the serial port", False)
+    except ValueError as e: check("roll: says it needs the serial port", "serial port" in str(e), str(e))
+    for rate in (0, 1e6):
+        try: syn.roll_start(rate); check("roll: refuses impossible rates", False)
+        except ValueError: check("roll: refuses impossible rates", True)
+    check("roll: page gets the main page's style sheet", "--cha:" in gui.roll_page() and "GUI CSS" not in gui.roll_page())
+
     master, slave = pty.openpty()
     tty.setraw(master)
 
@@ -245,6 +271,7 @@ def main():
     rows = list(rec.csv_rows())
     check("record: CSV in volts", rows[1] == "0.0000000,0,0.5,1,0" and rows[5] == "0.0004000,,,,"
           and rows[7] == "0.0006000,-1,0,0,1", str(rows[1:8]))
+    check("record: CSV of a part", list(rec.csv_rows(4, 7)) == rows[:1] + rows[5:8])
     ser.ping()
     check("serial: frames from before a reply are stale", ser.next_frame()["stale"] and ser.next_frame(2, .05) is None)
     ser.close()

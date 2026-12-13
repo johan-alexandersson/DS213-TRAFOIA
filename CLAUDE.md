@@ -22,7 +22,8 @@ pin map and image here assumes DS213 hardware.
   - `Program/APP/Decode.c` — on-device logic capture + UART/SPI/I2C decoders (K3 long-press modal).
   - `host/` — PC tools: `ds213ctl.py` (the `Scope` class + CLI), `ds213serial.py` (the same over the serial port),
     `ds213record.py` (gapless recordings), `gui.py` (browser scope server; the page is
-    `gui_page.html`, one dependency-free file),
+    `gui_page.html`, one dependency-free file; `gui_roll.html` is the Roll view at `/roll`, where `gui.Roll` keeps
+    the recording and ends it when its page is gone),
     `mcp_factory.py` (LLM/MCP surface), `screenshot.py`, `plot_csv.py` (plot a recorded
     waveform CSV; `--view screen` overlays frames into one LCD-comparable sweep),
     `selftest.py`, `test_wire.py`.

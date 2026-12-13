@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<!-- The Roll view: records without gaps, scrolls and scrolls back. gui.py fills in the style sheet of
+     gui_page.html. Samples come from /api/roll/data; every one is kept here and in gui.py. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DS213 roll</title>
+<style>/*GUI CSS*/
+main { display:flex; flex-direction:column; gap:12px; overflow:hidden; }
+.bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.bar label { display:inline-flex; gap:6px; align-items:center; color:var(--muted); font-size:12px; }
+.bar select { border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--fg); padding:4px 6px; font-size:12px; min-height:29px; }
+.bar input[type=range] { width:120px; accent-color:var(--accent); }
+.ch { display:flex; gap:8px; align-items:center; padding:4px 10px; border:1px solid var(--border); border-radius:8px; background:var(--panel); }
+.ch b { min-width:34px; } .seg button[aria-current] { background:var(--accent); color:var(--on-accent); }
+#plot { flex:1; min-height:160px; width:100%; border:1px solid var(--border); border-radius:8px; background:var(--plot); cursor:grab; touch-action:none; }
+#plot:active { cursor:grabbing; } #plot:focus-visible { outline:2px solid var(--accent); }
+#over { height:34px; width:100%; border:1px solid var(--border); border-radius:6px; background:var(--plot); cursor:pointer; flex:none; }
+</style></head><body>
+<header><span class="brand"><svg class="i"><path d="M1 9h3l3-7 4 14 3-7h3"/></svg>DS213 Panel</span>
+  <nav class="seg tabs" id="tabs"><button data-tab="scope">Oscilloscope</button><button data-tab="decode">Decoder</button><button data-tab="gen">Generator</button><button aria-current="page">Roll</button></nav>
+  <span class="grow"></span><span id="status" role="status">connecting…</span></header>
+<main>
+  <div class="bar">
+    <button class="btn accent" id="run">Stop</button>
+    <button class="btn" id="live">Live</button>
+    <label>Time/div <select id="div"></select></label>
+    <label>Samples/s <select id="rate"></select></label>
+    <button class="btn" id="csv">Save view as CSV</button>
+    <span class="muted small">Drag to scroll back, scroll wheel to zoom, Live to follow again</span>
+  </div>
+  <div class="bar" id="chs"></div>
+  <canvas id="plot" tabindex="0" aria-label="Rolling traces. Arrow keys scroll, plus and minus zoom, End follows live."></canvas>
+  <canvas id="over" aria-label="Whole recording. Click to jump."></canvas>
+</main>
+<footer><span id="info"></span><span id="lost"></span></footer>
+<script>
+'use strict';
+const $ = q => document.querySelector(q), post = (p, o) => fetch(p, { method:'POST', body:JSON.stringify(o || {}) }).then(r => r.json()).then(r => { if (r.error) status(r.error, 'err'); return r; });
+let P = {}; try { P = JSON.parse(localStorage.ds213panel || '{}'); } catch {}
+document.documentElement.dataset.theme = ['midnight','ink','paper','sand'].includes(P.theme) ? P.theme : matchMedia('(prefers-color-scheme: light)').matches ? 'paper' : 'midnight';
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const COL = { A:css('--cha'), B:css('--chb'), C:css('--trk3'), D:css('--trk4'), grid:css('--grid'), axis:css('--axis'), muted:css('--muted'), fg:css('--fg'), accent:css('--accent'), danger:css('--danger') };
+const K = 64;                                               // samples per min/max step of the overview
+class Store { constructor() { this.n = 0; this.v = [0,1,2].map(() => new Uint8Array(1 << 20)); this.lo = [0,1].map(() => new Uint8Array(1 << 14)); this.hi = [0,1].map(() => new Uint8Array(1 << 14)); }
+  add(p) {
+    const need = this.n + p[0].length; const grow = (a, m) => { if (m <= a.length) return a; const b = new Uint8Array(Math.max(m, a.length * 2)); b.set(a); return b; };
+    for (let c = 0; c < 3; c++) { this.v[c] = grow(this.v[c], need); this.v[c].set(p[c], this.n); }
+    for (let c = 0; c < 2; c++) { const a = this.v[c], k1 = Math.ceil(need / K); this.lo[c] = grow(this.lo[c], k1); this.hi[c] = grow(this.hi[c], k1);
+      for (let k = Math.floor(this.n / K); k < k1; k++) { let lo = 255, hi = 0, e = Math.min(need, (k + 1) * K); for (let i = k * K; i < e; i++) { const x = a[i]; if (x === 255) continue; if (x < lo) lo = x; if (x > hi) hi = x; } this.lo[c][k] = lo; this.hi[c][k] = hi; } }
+    this.n = need; }
+  span(c, i, j) {                                           // lowest and highest of samples i..j-1; lo > hi = nothing there
+    let lo = 255, hi = 0; const a = this.v[c]; j = Math.min(j, this.n);
+    while (i < j) { if (i % K === 0 && i + K <= j) { const k = i / K, l = this.lo[c][k], m = this.hi[c][k]; if (l <= m) { if (l < lo) lo = l; if (m > hi) hi = m; } i += K; }
+      else { const x = a[i++]; if (x !== 255) { if (x < lo) lo = x; if (x > hi) hi = x; } } }
+    return [lo, hi]; } }
+let S = new Store(), id = 0, rate = 10000, follow = true, endT = 0, perDiv = .1, running = false, M = {}, YN = [100,100,100,100], got = [], info = {}, dirty = true, gen = 0, shownEnd = 0, SET = {};
+const SHOW = { C:false, D:false };                           // recorded always; this only shows them
+const DIVS = 12, fmtT = t => t >= 60 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}` : t >= 1 ? t.toFixed(2) + ' s' : t >= 1e-3 ? (t * 1e3).toFixed(1) + ' ms' : (t * 1e6).toFixed(0) + ' µs';
+const lab = t => t.toFixed(Math.max(0, Math.ceil(-Math.log10(perDiv) - 1e-9))) + ' s';     // enough decimals to tell neighbours apart
+const times = [1e-4,2e-4,5e-4,1e-3,2e-3,5e-3,.01,.02,.05,.1,.2,.5,1,2,5,10,30,60], nice = t => t >= 1 ? t + ' s' : t >= 1e-3 ? +(t * 1e3).toFixed(1) + ' ms' : Math.round(t * 1e6) + ' µs';
+$('#div').append(...times.map(t => new Option(nice(t), t))); $('#div').value = perDiv;
+$('#rate').append(...[1000,3000,10000,30000,60000].map(r => new Option(r.toLocaleString('en') + (r > 30000 ? ' (slows the scope screen)' : ''), r))); $('#rate').value = rate;
+const fit = c => { const r = devicePixelRatio || 1, W = Math.round(c.clientWidth * r), H = Math.round(c.clientHeight * r); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } return [c.getContext('2d'), W, H, r]; };
+function draw(now) {
+  const [g, W, H, r] = fit($('#plot')); g.clearRect(0, 0, W, H); const total = S.n / rate, span = perDiv * DIVS;
+  // blocks arrive about 40 times a second: glide between them so the trace scrolls evenly
+  if (follow) { if (running) { const d = total - shownEnd; shownEnd = d > .5 || d < 0 ? total : shownEnd + Math.min(d, Math.max((now - draw.at) / 1e3 * (1 + (d - .04) * 4), 0)); } else shownEnd = total; endT = shownEnd; } draw.at = now;
+  const t0 = endT - span, X = t => (t - t0) / span * W, Y = v => H - v / 200 * H;
+  g.lineWidth = r; g.strokeStyle = COL.grid; g.globalAlpha = .6; g.beginPath();
+  for (let k = Math.ceil(t0 / perDiv); k * perDiv <= endT; k++) { const x = Math.round(X(k * perDiv)) + .5; g.moveTo(x, 0); g.lineTo(x, H); }
+  for (let v = 25; v < 200; v += 25) { const y = Math.round(Y(v)) + .5; g.moveTo(0, y); g.lineTo(W, y); } g.stroke(); g.globalAlpha = 1;
+  g.fillStyle = COL.muted; g.font = `${11 * r}px "Geist Mono",ui-monospace,Menlo,monospace`; g.textBaseline = 'bottom';
+  for (let k = Math.max(0, Math.ceil(t0 / perDiv)), e = Math.ceil(span / perDiv / (W / r / 90)); k * perDiv <= endT; k++) if (k % Math.max(1, e) === 0 && X(k * perDiv) < W - 70 * r) g.fillText(lab(k * perDiv), X(k * perDiv) + 4 * r, H - 4 * r);
+  const per = span * rate / W, on = { A:M.CPA !== 0, B:M.CPB !== 0, C:SHOW.C, D:SHOW.D };
+  ['A','B'].forEach((ch, c) => { if (!on[ch]) return; g.strokeStyle = COL[ch]; g.lineWidth = 1.4 * r; g.lineJoin = 'round'; g.beginPath(); let pen = false;
+    if (per <= 1.5) { const a = S.v[c], e = Math.min(S.n - 1, Math.ceil(endT * rate) + 1); for (let i = Math.max(0, Math.floor(t0 * rate) - 1); i <= e; i++) { if (a[i] === 255) { pen = false; continue; } const x = X((i + .5) / rate), y = Y(a[i]); pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; } }
+    else { const s0 = Math.floor(t0 * rate / per); for (let x = 0; x <= W; x++) { const i = Math.floor((s0 + x) * per), j = Math.floor((s0 + x + 1) * per); if (j <= 0 || i >= S.n) { pen = false; continue; }   // column edges tied to the samples, so nothing shimmers
+        const [lo, hi] = S.span(c, Math.max(0, i), j); if (lo > hi) { pen = false; continue; } const px = X((i + per / 2) / rate); pen ? g.lineTo(px, Y(hi)) : g.moveTo(px, Y(hi)); g.lineTo(px, Y(lo) + .5); pen = true; } }
+    g.stroke(); const y = Y(YN[c]); g.fillStyle = COL[ch]; g.fillRect(0, y - r, 10 * r, 2 * r); });
+  ['C','D'].forEach((ch, c) => { if (!on[ch]) return; g.strokeStyle = COL[ch]; g.lineWidth = 1.2 * r; g.beginPath(); const a = S.v[2], base = YN[2 + c], step = Math.max(1, per); let last = null;
+    for (let f = Math.max(0, Math.floor(t0 * rate)); f < Math.min(S.n, endT * rate + 1); f += step) { const i = Math.floor(f); let h = a[i] >> c & 1, mix = false; for (let k = i + 1, m = Math.min(S.n, i + Math.min(step, 400)); k < m; k++) if ((a[k] >> c & 1) !== h) { mix = true; break; }
+      const x = X(i / rate), y = Y(base + h * 20); if (last === null) g.moveTo(x, y); else { g.lineTo(x, last); g.lineTo(x, y); } if (mix) { g.lineTo(x, Y(base + 20 - h * 20)); g.lineTo(x, y); } last = y; } g.stroke(); });
+  const [q, w, h] = fit($('#over')); q.clearRect(0, 0, w, h); if (S.n) { for (const [ch, c] of [['A',0],['B',1]]) { if (!on[ch]) continue; q.fillStyle = COL[ch]; q.globalAlpha = .75; const k1 = Math.ceil(S.n / K);
+      for (let x = 0; x < w; x++) { let lo = 255, hi = 0; const a = Math.floor(x * k1 / w), b = Math.max(a + 1, Math.floor((x + 1) * k1 / w)), st = Math.max(1, Math.floor((b - a) / 50)); for (let k = a; k < b; k += st) { if (S.lo[c][k] > S.hi[c][k]) continue; lo = Math.min(lo, S.lo[c][k]); hi = Math.max(hi, S.hi[c][k]); } if (lo <= hi) q.fillRect(x, h - hi / 200 * h, 1, Math.max(1, (hi - lo) / 200 * h)); } }
+    q.globalAlpha = 1; q.strokeStyle = COL.accent; q.lineWidth = 2 * r; const a = Math.max(0, t0 / total * w), b = Math.min(w, endT / total * w); q.strokeRect(a + r, r, Math.max(4 * r, b - a - 2 * r), h - 2 * r); }
+}
+let lastFoot = 0; draw.at = 0;
+function frame(now) { if (dirty || (follow && running)) { dirty = false; draw(now); } if (now - lastFoot > 250) { lastFoot = now; foot(now); } requestAnimationFrame(frame); }
+function foot(now) {
+  while (got.length > 1 && got[0][0] < now - 3000) got.shift(); const w = got.length > 1 ? (got.at(-1)[0] - got[0][0]) / 1e3 : 0, n = got.slice(1).reduce((a, x) => a + x[1], 0);
+  $('#info').textContent = `${fmtT(S.n / rate)} recorded · ${S.n.toLocaleString('en')} samples` + (running && w ? ` · ${Math.round(n / w).toLocaleString('en')} samples/s${info.lcd == null ? '' : ` · scope screen ${info.lcd}/s`}` : '');
+  const l = $('#lost'); l.textContent = info.lost ? `${info.lost.toLocaleString('en')} samples lost` : S.n ? 'nothing lost' : ''; l.style.color = info.lost ? COL.danger : '';
+  $('#live').classList.toggle('on', follow); $('#run').textContent = running ? 'Stop' : 'Start'; chans(); }
+async function loop() {
+  for (;;) { if (!running) { await new Promise(r => setTimeout(r, 50)); continue; } const my = gen;
+    try { const b = await (await fetch(`/api/roll/data?id=${id}&from=${S.n}`)).arrayBuffer(), hl = new DataView(b).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, hl))); if (my !== gen) continue;
+      if (h.id !== id) { id = h.id; S = new Store(); got = []; }                              // another page started a recording
+      rate = h.rate; info = h; if (h.menu) { M = { ...h.menu, ...fresh() }; YN = h.yn; } if (h.n) { const o = 4 + hl; S.add([0,1,2].map(k => new Uint8Array(b, o + k * h.n, h.n))); got.push([performance.now(), h.n]); dirty = true; }
+      if (h.on) status('Recording', 'live');
+      else if (S.n >= (h.total || 0)) { running = false; const gone = h.conn.state === 'disconnected'; status(gone ? 'Connection lost' : h.msg || 'Stopped', gone ? 'err' : 'busy'); }
+      if (!(h.total > S.n)) await new Promise(r => setTimeout(r, 12));                        // hidden pages wake rarely: then fetch all at once
+    } catch (e) { if (my !== gen) continue; status('GUI server not answering', 'err'); await new Promise(r => setTimeout(r, 1000)); } } }
+const status = (t, c) => { const s = $('#status'); s.textContent = t; s.className = c; };
+function fresh() { const o = {}, n = performance.now(); for (const k in SET) if (n - SET[k][1] < 400) o[k] = SET[k][0]; return o; }
+async function start() { running = false; gen++; S = new Store(); got = []; info = {}; follow = true; shownEnd = 0; const r = await post('/api/roll/start', { rate:+$('#rate').value }); if (r.ok) { gen++; id = r.id; rate = r.rate; } running = !!r.ok; dirty = true; }
+async function stop() { running = false; gen++; await post('/api/roll/stop', { id }); status('Stopped', 'busy'); dirty = true; }
+$('#run').onclick = () => running ? stop() : start(); $('#rate').onchange = () => start();
+$('#div').onchange = e => { zoomTo(+e.target.value, .5); }; $('#live').onclick = () => { follow = true; shownEnd = S.n / rate; dirty = true; };
+function zoomTo(d, at) { const c = endT - perDiv * DIVS * (1 - at); perDiv = d; if (!follow) endT = c + perDiv * DIVS * (1 - at); $('#div').value = d; dirty = true; }
+const pl = $('#plot'); let drag = null;
+const clamp = () => { const e = S.n / rate; endT = Math.max(Math.min(perDiv * DIVS, e), endT); follow = endT >= e; if (follow) { endT = e; shownEnd = e; } dirty = true; };
+pl.onpointerdown = e => { drag = [e.clientX, endT]; pl.setPointerCapture(e.pointerId); }; pl.onpointerup = pl.onpointercancel = () => drag = null;
+pl.onpointermove = e => { if (!drag || Math.abs(e.clientX - drag[0]) < 3) return; endT = drag[1] - (e.clientX - drag[0]) / pl.clientWidth * perDiv * DIVS; clamp(); };
+let wheel = 0; pl.addEventListener('wheel', e => { e.preventDefault(); if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { endT += e.deltaX / pl.clientWidth * perDiv * DIVS; return clamp(); }
+  wheel += e.deltaY; if (Math.abs(wheel) < 40) return; const i = times.indexOf(perDiv) + Math.sign(wheel); wheel = 0; if (times[i]) { zoomTo(times[i], e.offsetX / pl.clientWidth); if (!follow) clamp(); } }, { passive:false });
+pl.onkeydown = e => { const s = perDiv * (e.shiftKey ? 10 : 1), i = times.indexOf(perDiv); if (e.key === 'ArrowLeft') { endT -= s; clamp(); } else if (e.key === 'ArrowRight') { endT += s; clamp(); } else if (e.key === 'End') $('#live').click(); else if ((e.key === '+' || e.key === '=') && i > 0) zoomTo(times[i - 1], .5); else if (e.key === '-' && times[i + 1]) zoomTo(times[i + 1], .5); else return; e.preventDefault(); };
+$('#over').onpointerdown = $('#over').onpointermove = e => { if (e.type === 'pointermove' && !e.buttons) return; endT = e.offsetX / e.target.clientWidth * S.n / rate + perDiv * DIVS / 2; clamp(); };
+let META = null; const set = (i, v) => { M[i] = v; SET[i] = [v, performance.now()]; dirty = true; return post('/api/set', { item:i, value:v }); };
+function chans() { if (!META || !('CPA' in M) || chans.up) { chans.up && chans.up(); return; } const ups = [];
+  const box = (ch, html) => { const el = document.createElement('div'); el.className = 'ch'; el.innerHTML = `<b style="color:${COL[ch]}">CH ${ch}</b>${html}`; $('#chs').append(el); return el; };
+  const values = i => META.controls.find(x => x.id === i).values, times10 = v => v.replace(/^[\d.]+/, n => +(n * 10).toFixed(3));
+  for (const [c, ch] of ['A','B'].entries()) {
+    const el = box(ch, '<label>Coupling <select></select></label><label>Volts/div <select></select></label><label>Position <input type="range" min="5" max="195"></label>');
+    const [cp, rn] = el.querySelectorAll('select'), ra = el.querySelector('input'), names = values('RN' + ch); let t = 0, x10 = null;
+    cp.append(...values('CP' + ch).map((v, i) => new Option({ HIDE:'Off', DC10:'DC ×10', AC10:'AC ×10' }[v] || v, i))); rn.append(...names.map((v, i) => new Option(v, i)));
+    cp.onchange = () => set('CP' + ch, +cp.value); rn.onchange = () => set('RN' + ch, +rn.value);
+    const move = () => post('/api/position', { ch, value:+ra.value }); ra.oninput = () => { if (performance.now() - t > 60) { t = performance.now(); move(); } }; ra.onchange = move;
+    ups.push(() => { const x = M['CP' + ch] >= 3; if (x !== x10) { x10 = x; names.forEach((v, i) => rn.options[i].text = x ? times10(v) : v); }
+      if (document.activeElement !== cp) cp.value = M['CP' + ch]; if (document.activeElement !== rn) rn.value = M['RN' + ch]; if (!ra.matches(':active')) ra.value = YN[c]; }); }
+  for (const ch of ['C','D']) { const bt = box(ch, '<button class="btn"></button>').querySelector('button'); bt.onclick = () => { SHOW[ch] = !SHOW[ch]; dirty = true; chans(); };
+    ups.push(() => { bt.textContent = SHOW[ch] ? 'On' : 'Off'; bt.classList.toggle('on', SHOW[ch]); bt.setAttribute('aria-pressed', SHOW[ch]); }); }
+  chans.up = () => ups.forEach(f => f()); chans.up(); }
+$('#csv').onclick = async () => {                            // gui.py knows which settings each sample was taken with
+  const i0 = Math.max(0, Math.floor((endT - perDiv * DIVS) * rate)), i1 = Math.min(S.n, Math.ceil(endT * rate)); if (i1 <= i0) return;
+  const r = await fetch(`/api/roll/csv?from=${i0}&to=${i1}`), u = URL.createObjectURL(await r.blob()), k = document.createElement('a');
+  k.href = u; k.download = 'ds213_roll.csv'; k.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
+for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => { try { localStorage.ds213panel = JSON.stringify({ ...P, tab:b.dataset.tab }); } catch {} location.href = '/'; };
+addEventListener('pagehide', () => navigator.sendBeacon('/api/roll/stop', JSON.stringify({ id }))); addEventListener('resize', () => dirty = true);
+(async () => { META = await (await fetch('/api/meta')).json(); loop(); requestAnimationFrame(frame); await start(); })();
+</script></body></html>
