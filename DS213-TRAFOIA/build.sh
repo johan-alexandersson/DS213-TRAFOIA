@@ -36,6 +36,7 @@ for n in $inc_names; do
   find Program Libraries -type f -name "$base" | grep -q . && continue   # exact case exists
   match=$(find Program Libraries -type f -iname "$base" | head -1)
   [ -z "$match" ] && continue                                            # std/lib header, ignore
+  [ -e "$(dirname "$match")/$base" ] && continue   # case-insensitive disk (macOS): ln -sf would replace the header itself
   ln -sf "$(basename "$match")" "$(dirname "$match")/$base" && made=$((made+1))
 done
 [ "$made" -gt 0 ] && echo "case-fix symlinks created: $made"
