@@ -228,7 +228,7 @@ def main():
         except ValueError: check("roll: refuses impossible rates", True)
     check("roll: page gets the main page's style sheet", "--cha:" in gui.roll_page() and "GUI CSS" not in gui.roll_page())
 
-    master, slave = pty.openpty()
+    master, slave = pty.openpty(); knows_ver = []
     tty.setraw(master)
 
     def fake_scope():
@@ -241,6 +241,7 @@ def main():
                 if not line: continue
                 n += 1; line = line.decode()
                 out = {"PING": reply(n, "PONG"),
+                       "VER": reply(n, "VER 3" if knows_ver else "ERR cmd"),
                        "GET 10": b"noise\xa5DS" + reply(n, "VAL 9 1") + reply(n, "VAL 10 6"),
                        "FRM 1": reply(n, "FRM 1 7", bytes(pay)),
                        "STRM 1 33": message(b"F", 5, 1 | 1 << 8, bytes(pay)) + reply(n, "OK STRM 1 33")
@@ -256,6 +257,8 @@ def main():
     check("serial: payloads arrive whole", bytes(ser.capture(0)) == track and ser.frame(meas=True) == {**f, "cap": 7})
     try: ser.get("CPA"); check("serial: ERR raises", False)
     except ValueError: check("serial: ERR raises", True)
+    old = ser.version(); knows_ver.append(1)
+    check("serial: firmware version, 0 if it has none", (old, ser.version()) == (0, 3))
     check("serial: command() returns ERR", ser.command("BOGUS") == "ERR cmd")
     ser.stream(rate=30)
     fr = ser.next_frame(after=1)

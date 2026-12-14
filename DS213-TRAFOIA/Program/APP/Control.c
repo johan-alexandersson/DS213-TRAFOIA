@@ -76,6 +76,7 @@
                        on the strongest. Blocking (a few seconds).
      ZERO              all traces + cursors back to screen centre (Menu/K2 long-press).
      PING              liveness check
+     VER               "VER <n>": FW_VERSION from Control.h. Older firmware answers ERR cmd.
   Response (host reads the response sector):
      bytes 0..7   magic "DS213RSP"
      bytes 8..11  u32 little-endian sequence (increments per processed command)
@@ -513,6 +514,8 @@ static void ApplyCommand(const char *cmd)
     FrameReply(cmd);
   } else if (cmd[0] == 'P' && cmd[1] == 'I' && cmd[2] == 'N' && cmd[3] == 'G') {
     SetRsp("PONG");
+  } else if (memcmp(cmd, "VER", 3) == 0) {
+    snprintf(rsp, sizeof rsp, "VER %d", FW_VERSION); SetRsp(rsp);
   } else {
     SetRsp("ERR cmd");
   }

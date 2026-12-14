@@ -30,6 +30,8 @@ def main():
     except Exception as e:
         check("ping", False, repr(e)); print("\nchannel dead; aborting"); sys.exit(1)
 
+    check("firmware tells its version", sc.version() >= 1)
+
     # 2. read current timebase, remember to restore
     orig = sc.get("TIM")
     check("get TIM (read-back)", isinstance(orig, int) and 0 <= orig <= 21, f"={orig}")

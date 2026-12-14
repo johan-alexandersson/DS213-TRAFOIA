@@ -149,6 +149,8 @@ Command set:
 - `ZERO` — all traces + cursors back to screen centre (Menu/K2 long-press). Host: `ds213ctl.py zero`,
   `Scope.zero()`, `scope_zero` MCP, GUI **Zero** button.
 - `PING` → `PONG`.
+- `VER` → `VER <n>`, the firmware version (`FW_VERSION` in `Control.h`; add 1 for every firmware change that is
+  released). Older firmware answers `ERR cmd`. Host: `ds213ctl.py version`, `Scope.version()` (0 = too old to say).
 
 `CAPA`/`SCRN`/`SROW` need the rebuilt hex flashed; the host auto-detects and falls back on older
 firmware. Transport is fast + validated: response reads use a persistent `O_DIRECT` fd (~6 ms, fresh)

@@ -11,6 +11,8 @@
 #ifndef __CONTROL_H
 #define __CONTROL_H
 
+  #define FW_VERSION 1                       // answer to VER; add 1 for every firmware change that is released
+
   void PollControl(void);                    // call once per main-loop iteration
   #define FRM_LEN 1920                       // bytes FrameFill() writes
   void FrameFill(u8 *d, int meas);            // one screen for the PC, see Control.c

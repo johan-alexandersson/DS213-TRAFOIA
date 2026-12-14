@@ -523,6 +523,13 @@ class Scope:
     def ping(self):
         return self._exchange("PING", "PONG")
 
+    def version(self):
+        """The firmware's version number (FW_VERSION in Control.h); 0 if it is too old to say."""
+        try:
+            return self._exchange("VER", "VER", parse=lambda t, d: int(t.split()[1]))
+        except ValueError:
+            return 0
+
     def get(self, item):
         idx = item if isinstance(item, int) else ITEMS[item.upper()]
         return self._exchange(f"GET {idx}", "VAL", args=[idx],
@@ -878,6 +885,7 @@ def main():
     sub.add_parser("zero", help="zero all traces + cursors to screen centre (ZERO firmware)")
     sub.add_parser("reboot", help="warm-reboot the app (RST; reboots into APP, not DFU)")
     sub.add_parser("ping")
+    sub.add_parser("version", help="the firmware's version number")
     a = ap.parse_args()
 
     if a.list:
@@ -890,6 +898,8 @@ def main():
     print(f"# {sc.where()}")
     if a.cmd == "ping":
         print(sc.ping())
+    elif a.cmd == "version":
+        print(sc.version() or "unknown: the firmware has no version command")
     elif a.cmd == "autoset":
         print("# AUTO SET (auto V/div + time/div + centre + trigger, ~few s)...")
         try:
