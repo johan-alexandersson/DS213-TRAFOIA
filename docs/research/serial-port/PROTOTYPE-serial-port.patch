@@ -1,0 +1,888 @@
+diff --git a/DS213-TRAFOIA/Makefile b/DS213-TRAFOIA/Makefile
+index 1a72e8d..cc95e2c 100644
+--- a/DS213-TRAFOIA/Makefile
++++ b/DS213-TRAFOIA/Makefile
+@@ -46,6 +46,8 @@ Program/APP/Calibrat.c \
+ Program/APP/Draw.c \
+ Program/APP/Main.c \
+ Program/APP/Control.c \
++Program/APP/Timing.c \
++Program/APP/Serial.c \
+ Program/APP/Decode.c \
+ Program/APP/Menu.c \
+ Program/APP/Process.c \
+diff --git a/DS213-TRAFOIA/Program/APP/Control.c b/DS213-TRAFOIA/Program/APP/Control.c
+index 8b12b8f..c83b7f1 100644
+--- a/DS213-TRAFOIA/Program/APP/Control.c
++++ b/DS213-TRAFOIA/Program/APP/Control.c
+@@ -77,6 +77,8 @@
+ 
+   See docs/DESIGN.md (Path FACTORY).
+ *******************************************************************************/
++#include "Timing.h"
++#include "Serial.h"
+ #include "Sys.h"
+ #include "Control.h"
+ #include "Decode.h"                 /* project: on-device logic/protocol decoder */
+@@ -106,7 +108,7 @@ static volatile u8  gCmdBuf[CMD_MAX];
+ static volatile u8  gCmdReady;
+ static volatile u8  gRspBuf[CMD_MAX];
+ static volatile u32 gRspSeq;
+-static volatile u8  gExtBuf[EXT_MAX];   /* last CAP (binary) or MEAS (ASCII) blob */
++static volatile u8  __attribute__((aligned(4))) gExtBuf[EXT_MAX];   /* last CAP (binary) or MEAS (ASCII) blob */
+ static volatile u16 gExtLen;            /* >0 once a CAP/MEAS payload is staged    */
+ 
+ static u32 CmdSectAddr(void) { return (SectorAmnt >= 2) ? (SectorAmnt - 2) * SectorSize : 0xFFFFFFFF; }
+@@ -132,6 +134,14 @@ int ControlDiskRead(u8 *pBuf, u32 Addr, u16 n)
+   if (!Pop[SPCL].Val)        return 0;             /* PC link OFF -> plain disk  */
+   if (Addr != RspSectAddr()) return 0;
+   u32 i;
++  if (gMode & M_COPY) {                                  /* PROTOTYPE: Cortex-M3 allows unaligned words */
++    u32 *w = (u32 *)pBuf, *e = (u32 *)(pBuf + n); const u32 *x = (const u32 *)gExtBuf;
++    u32 *p0 = (u32 *)(pBuf + CAP_OFF), *p1 = p0;
++    if (gExtLen && (u32)CAP_OFF + gExtLen <= n) p1 = p0 + (gExtLen + 3) / 4;
++    while (w < p0) *w++ = 0;
++    while (w < p1) *w++ = *x++;
++    while (w < e)  *w++ = 0;
++  } else
+   for (i = 0; i < n; i++) pBuf[i] = 0;
+   for (i = 0; i < 8; i++) pBuf[i] = (u8)RSP_MAGIC[i];
+   pBuf[8]  = (u8)(gRspSeq);
+@@ -139,7 +149,7 @@ int ControlDiskRead(u8 *pBuf, u32 Addr, u16 n)
+   pBuf[10] = (u8)(gRspSeq >> 16);
+   pBuf[11] = (u8)(gRspSeq >> 24);
+   for (i = 0; i < CMD_MAX - 1 && gRspBuf[i]; i++) pBuf[12 + i] = gRspBuf[i];
+-  if (gExtLen && (u32)CAP_OFF + gExtLen <= n)            /* append CAP/MEAS blob */
++  if (!(gMode & M_COPY) && gExtLen && (u32)CAP_OFF + gExtLen <= n)  /* append CAP/MEAS blob */
+     for (i = 0; i < gExtLen; i++) pBuf[CAP_OFF + i] = gExtBuf[i];
+   return 1;
+ }
+@@ -190,14 +200,13 @@ static int MeasChannel(int ch, char *out, int outsz)
+ {
+   I32STR_RES Num;
+   char *d   = out;
+-  u8  dev   = ch ? B_D_CH : A_C_CH;
+   u32 rng   = Menu[ch ? RNB : RNA].Val;
+   s32 base  = (rng < 10) ? (s32)cYSCALE[rng] : 0;
+   if (Menu[ch ? CPB : CPA].Val >= 3) base *= 10; /* x10 probe (DC10/AC10) -> scale reported V */
+   s32 yn    = Yn[ch];
+-  u8  vmax  = FPGA_ByteRd(dev, VMAX);
+-  u8  vmin  = FPGA_ByteRd(dev, VMIN);
+-  u8  vavg  = FPGA_ByteRd(dev, VAVG);
++  u8  vmax  = (u8)(ch ? MaxB : MaxA);        /* PROTOTYPE: latched with the trace */
++  u8  vmin  = (u8)(ch ? MinB : MinA);
++  u8  vavg  = gAvg[ch ? 1 : 0];
+   u32 vpp   = (vmax > vmin) ? (u32)(vmax - vmin) : 0;
+   (void)outsz;
+ 
+@@ -252,6 +261,39 @@ static int MeasChannel(int ch, char *out, int outsz)
+ static void AutoSet(void);              /* defined below: one-button auto V/div+time/div+pos */
+ static void ResetChannels(void);        /* defined below: zero all traces + cursors          */
+ 
++/* PROTOTYPE: one reply with all a GUI round needs. Payload offsets: 0 tracks (4*360),
++   1440 Menu[].Val u16 x26, 1492 Menu[].Src x26, 1518 Yn x4, 1522 Vt x4, 1526 Fps,
++   1536 / 1728 MEAS text of A / B (only with FRM 1). Reply: FRM <flag> <capture number>. */
++extern u16 Fps;
++void FrameFill(u8 *d, int flag)
++{
++  u32 i, t;
++  for (i = 0; i < CAP_LEN; i++) for (t = 0; t < 4; t++) d[t * CAP_LEN + i] = Track[t + i * 4];
++  for (i = 0; i < ITEM_END; i++) {
++    d[1440 + 2 * i] = (u8)Menu[i].Val; d[1441 + 2 * i] = (u8)(Menu[i].Val >> 8);
++    d[1492 + i] = Menu[i].Src;
++  }
++  for (i = 0; i < 4; i++) { d[1518 + i] = (u8)Yn[i]; d[1522 + i] = (u8)Vt[i]; }
++  d[1526] = (u8)Fps;
++  if (flag == 1) { MeasChannel(0, (char *)d + 1536, 192); MeasChannel(1, (char *)d + 1728, 192); }
++  else           d[1536] = d[1728] = 0;
++}
++static void FrameReply(const char *cmd)
++{
++  const char *p = cmd + 3; int flag = ParseInt(&p); char rsp[40];
++  FrameFill((u8 *)gExtBuf, flag);
++  gExtLen = 1920;
++  snprintf(rsp, sizeof rsp, "FRM %d %lu", flag, (unsigned long)gCapSeq);
++  SetRsp(rsp);
++}
++void PollFrame(void)                      /* from the redraw: reads state only, so safe there */
++{
++  if (gCmdReady && Pop[SPCL].Val && !SerialReplyBusy() && memcmp((const char *)gCmdBuf, "FRM", 3) == 0) {
++    FrameReply((const char *)gCmdBuf); gCmdReady = 0;
++  }
++  SerialStream();
++}
++
+ static void ApplyCommand(const char *cmd)
+ {
+   char rsp[CMD_MAX];
+@@ -280,7 +322,7 @@ static void ApplyCommand(const char *cmd)
+       for (i = 0; i < CAP_LEN; i++)
+         gExtBuf[t * CAP_LEN + i] = Track[t + i * 4];
+     gExtLen = (u16)(4 * CAP_LEN);
+-    snprintf(rsp, sizeof rsp, "CPA 4 %d", 4 * CAP_LEN);
++    snprintf(rsp, sizeof rsp, "CPA 4 %d %lu", 4 * CAP_LEN, (unsigned long)gCapSeq);
+     SetRsp(rsp);
+   } else if (cmd[0] == 'C' && cmd[1] == 'A' && cmd[2] == 'P') {
+     const char *p = cmd + 3;
+@@ -444,6 +486,23 @@ static void ApplyCommand(const char *cmd)
+     /* ZERO -- all traces + cursors back to screen centre (Menu long-press). */
+     ResetChannels();
+     SetRsp("OK ZERO");
++  } else if (memcmp(cmd, "STRM", 4) == 0) {            /* PROTOTYPE: STRM <on> <shortest gap, ms> */
++    const char *p = cmd + 4; int on = ParseInt(&p), ms = ParseInt(&p);
++    SerialStreamSet(on == 1, ms > 0 ? (u32)ms : 0);
++    snprintf(rsp, sizeof rsp, "OK STRM %d %d", on, ms); SetRsp(rsp);
++  } else if (memcmp(cmd, "FRM", 3) == 0) {             /* PROTOTYPE */
++    FrameReply(cmd);
++  } else if (memcmp(cmd, "TIMO", 4) == 0) {            /* PROTOTYPE: TIMO <mode bits> */
++    const char *p = cmd + 4; gMode = (u8)ParseInt(&p);
++    snprintf(rsp, sizeof rsp, "OK TIMO %u", gMode); SetRsp(rsp);
++  } else if (memcmp(cmd, "TIMR", 4) == 0) {            /* PROTOTYPE: restart the statistics */
++    TimingReset(); SetRsp("OK TIMR");
++  } else if (memcmp(cmd, "TIMG", 4) == 0) {            /* PROTOTYPE: read them */
++    gExtLen = (u16)TimingText((char *)gExtBuf, EXT_MAX);
++    snprintf(rsp, sizeof rsp, "TMG %u", (unsigned)gExtLen); SetRsp(rsp);
++  } else if (memcmp(cmd, "TIMS", 4) == 0) {            /* PROTOTYPE: TIMS 1 = hold auto-save off */
++    const char *p = cmd + 4; gNoSave = (u8)ParseInt(&p);
++    snprintf(rsp, sizeof rsp, "OK TIMS %u", gNoSave); SetRsp(rsp);
+   } else if (cmd[0] == 'P' && cmd[1] == 'I' && cmd[2] == 'N' && cmd[3] == 'G') {
+     SetRsp("PONG");
+   } else {
+@@ -744,8 +803,17 @@ void PollControl(void)
+     else if (k == 3) DecodeMode();                   /* hold Ch   -> logic decode*/
+   }
+ #if CONTROL_HOST
+-  if (!Pop[SPCL].Val) { gCmdReady = 0; return; }   /* PC link OFF -> ignore host */
+-  if (gCmdReady) { ApplyCommand((const char *)gCmdBuf); gCmdReady = 0; }
++  if (!Pop[SPCL].Val) { gCmdReady = 0; SerialLineDone(); return; }   /* PC link OFF -> ignore host */
++  SerialPoll();
++  if (!SerialReplyBusy()) {                        /* a serial reply is sent straight from gExtBuf */
++    const char *line;
++    if (gCmdReady) { ApplyCommand((const char *)gCmdBuf); gCmdReady = 0; }
++    else if ((line = SerialLine()) != 0) {         /* PROTOTYPE: same commands over the serial port */
++      gExtLen = 0; ApplyCommand(line);
++      SerialReply((const char *)gRspBuf, gRspSeq, (const u8 *)gExtBuf, gExtLen);
++      SerialLineDone();
++    }
++  }
+ #endif
+ #if CONTROL_DEMO
+   static u16 lastSec; static u8 init;
+@@ -788,6 +856,7 @@ void AutoSave(void)
+   static u32 prevSum, savedSum = 0xFFFFFFFF;     /* != any state -> one save post-boot */
+   static u16 chgSec;
+   static u8  init;
++  if (gNoSave) return;                              /* PROTOTYPE */
+   u32 sum = SettingsSum();
+   if (!init) { prevSum = sum; chgSec = Sec_Cnt; init = 1; return; }
+   if (sum != prevSum) { prevSum = sum; chgSec = Sec_Cnt; return; }   /* still changing */
+diff --git a/DS213-TRAFOIA/Program/APP/Draw.c b/DS213-TRAFOIA/Program/APP/Draw.c
+index 1cb0d60..9412a30 100644
+--- a/DS213-TRAFOIA/Program/APP/Draw.c
++++ b/DS213-TRAFOIA/Program/APP/Draw.c
+@@ -1,6 +1,7 @@
+ /******************** (C) COPYRIGHT 2018 e-Design Co.,Ltd. *********************
+   DS213_APP Draw.c                                               Author : bure
+ *******************************************************************************/
++#include "Timing.h"
+ #include "Draw.h"
+ #include "Sys.h"
+ 
+@@ -421,6 +422,7 @@ void DisplayWaveForm(void)
+   u16 V2F = Menu[V_2].Flg & INVR;                            // V2 �α���ʾ��־
+   u16 VtF = Menu[V_T].Flg & INVR;                            // Vt �α���ʾ��־
+   
++  u32 tw = 0, tq;
+   FpsCnt++;
+   LCD_WrBlock(MIN_X, MIN_Y, MIN_X+X_SIZE, MIN_Y+Y_SIZE);          // ����ʾ����
+   for(u32 Col = X_BASE; Col <= X_SIZE; Col++){
+@@ -509,8 +511,10 @@ void DisplayWaveForm(void)
+         }
+       }
+     }
+-    Hw.pLCD_DmaWait();
++    tq = T_NOW(); Hw.pLCD_DmaWait(); tw += T_NOW()-tq;
+     Hw.pLCD_DmaSend((u32)p, Y_SIZE + 1);
++    if(Col == X_SIZE) TAdd(T_LCDWAIT, tw);
++    if((gMode & M_MID) && (Col == 120 || Col == 240)) PollFrame();
+   }
+   Hw.pLCD_DmaWait(); 
+ }
+diff --git a/DS213-TRAFOIA/Program/APP/Main.c b/DS213-TRAFOIA/Program/APP/Main.c
+index a0d2fe1..52b8cf0 100644
+--- a/DS213-TRAFOIA/Program/APP/Main.c
++++ b/DS213-TRAFOIA/Program/APP/Main.c
+@@ -64,6 +64,7 @@
+                       
+ 
+ *******************************************************************************/
++#include "Timing.h"
+ #include "Sys.h"
+ #include "DS213Bios.h"
+ #include "Control.h"                                  // project: host/LLM control hook
+@@ -138,11 +139,16 @@ void main(void)
+   
+   //****************************** ϵͳ��ѭ������ ******************************
+   KeyAct = 0;
++  TimingInit();
+   while (1){
++    TimingPass(); u32 t0 = T_NOW(), t1;                      // PROTOTYPE timing
+     PollControl();                                           // project: apply host/LLM config
+     AutoSave();                                              // project: persist last-used settings
++    t1 = T_NOW(); TAdd(T_POLL, t1-t0); t0 = t1;
+     UpdtMainMenu();                                           //����������˵�
++    t1 = T_NOW(); TAdd(T_MENU, t1-t0);
+     DispSync();                                               // ��ʾͬ������ 
++    t0 = T_NOW();
+     if(PopUpdt){
+       UpdtPopMenu();                                          // ���µ������˵�
+       PopUpdt = 0;
+@@ -296,6 +302,7 @@ void main(void)
+       PwrDownSt = 0;
+       PD_Cnt = Pop[SPDT].Val*60;                              // �������߼�ʱ��
+     }
++    TAdd(T_REST, T_NOW()-t0);
+   }
+   //****************************************************************************   
+ }
+diff --git a/DS213-TRAFOIA/Program/APP/Menu.c b/DS213-TRAFOIA/Program/APP/Menu.c
+index ecd2ab7..29f33aa 100644
+--- a/DS213-TRAFOIA/Program/APP/Menu.c
++++ b/DS213-TRAFOIA/Program/APP/Menu.c
+@@ -1,6 +1,7 @@
+ /********************* (C) COPYRIGHT 2018 e-Design Co.,Ltd. ********************
+   DS213_APP Menu.c                                               Author : bure
+ *******************************************************************************/
++#include "Timing.h"
+ #include "Sys.h"
+ #include "Menu.h"
+ 
+@@ -251,7 +252,7 @@ void UpdtMainMenu(void)
+             if(My == 0) Void = 1;
+           break;
+           case AVG:
+-            My  *= FPGA_ByteRd(ChAB, VAVG)-Yn[ChAB];
++            My  *= gAvg[ChAB]-Yn[ChAB];
+           break;
+           case D_V: 
+             My *= Menu[V_1].Val-Menu[V_2].Val;
+diff --git a/DS213-TRAFOIA/Program/APP/Process.c b/DS213-TRAFOIA/Program/APP/Process.c
+index a6cc845..8d29907 100644
+--- a/DS213-TRAFOIA/Program/APP/Process.c
++++ b/DS213-TRAFOIA/Program/APP/Process.c
+@@ -4,6 +4,8 @@
+ #include "Process.h"
+ #include "DS213Bios.h"
+ #include "Sys.h"
++#include "Timing.h"
++#include "Serial.h"
+ 
+ u8   WaveFormExtract(u16 Xposi);
+ u8   EffectiveMeasur(u8 CHn, u8 MaxV, u8 MinV);
+@@ -97,14 +99,29 @@ u8 EffectiveMeasur(u8 CHn, u8 MaxV, u8 MinV)
+ /*******************************************************************************
+   ��ʾͬ������
+ *******************************************************************************/
++static void CaptureDone(void)                          // PROTOTYPE: was the if(ScrnF) block below
++{
++  gAvg[0] = FPGA_ByteRd(A_C_CH, VAVG), gAvg[1] = FPGA_ByteRd(B_D_CH, VAVG);
++    MaxA = FPGA_ByteRd(A_C_CH, VMAX), MinA = FPGA_ByteRd(A_C_CH, VMIN);
++    MaxB = FPGA_ByteRd(B_D_CH, VMAX), MinB = FPGA_ByteRd(B_D_CH, VMIN);
++    if(Menu[VM1].Val == RMS || Menu[VM2].Val == RMS){
++      RmsA = EffectiveMeasur(TRCK1, MaxA, MinA);      // ��Чֵ����
++      RmsB = EffectiveMeasur(TRCK2, MaxB, MinB);
++    }
++    TimeMeasur(&Menu[TM1]), TimeMeasur(&Menu[TM2]);   // �ź�ʱ���������
++    if(Menu[SYN].Val != SNGL) SmplStart();            // ��ʾ���������¿�ʼ����
++    if(Menu[SYN].Val == SLOW) TrackClr();             // ��ʾ������������ι켣
++  }
+ void DispSync(void)
+ {
++  u8 early = (gMode & M_EARLY) && Menu[SYN].Val != SLOW; // SLOW clears the trace afterwards
+   u32 ViewPosi = 30*Menu[XNP].Val*BASE_KP1[Menu[TIM].Val]/1024; // ��ֵ����
+   
+   u32 Status = FPGA_CtrlRW(CH_A, SMPL_ST) | FPGA_CtrlRW(CH_B, SMPL_ST);
+   if(Status & TRIGG) Trigg = 1;
+   if(Status & SCRNF) ScrnF = 1;
+   
++  u32 t0 = T_NOW(), t1; gFull = 0;
+   switch(Menu[SYN].Val){
+     case AUTO:                                        // AUTO Mode 
+       if(Trigg || ScrnF) WaveFormExtract(ViewPosi);   // ��ָ������λ�ÿ�ʼ��ȡ
+@@ -125,18 +142,18 @@ void DispSync(void)
+       WaveFormExtract(0);                             // ��ͷ��ʼ��ȡ
+     break;
+   }
++  t1 = T_NOW(); TAdd(T_READ, t1-t0); t0 = t1;
++  if(ScrnF && Menu[RUN].Val != HOLD){                   // PROTOTYPE: a capture completed
++    static u32 last; u32 now = T_NOW();
++    if(gFull){ gCapSeq++; gCapFull++; if(gT[T_PASS].n) TAdd(T_CAPGAP, now-last); last = now; }
++    else gCapPart++;                                    // completed, but the trace was not fully read
++  }
++  if(early && ScrnF) CaptureDone(); SerialStream(); //                     // PROTOTYPE: sample during the redraw
++  t0 = T_NOW();
+   DisplayWaveForm();                                  // ��ʾ��ȡ�Ĳ���
+-  if(ScrnF){
+-    MaxA = FPGA_ByteRd(A_C_CH, VMAX), MinA = FPGA_ByteRd(A_C_CH, VMIN);
+-    MaxB = FPGA_ByteRd(B_D_CH, VMAX), MinB = FPGA_ByteRd(B_D_CH, VMIN);
+-    if(Menu[VM1].Val == RMS || Menu[VM2].Val == RMS){
+-      RmsA = EffectiveMeasur(TRCK1, MaxA, MinA);      // ��Чֵ����
+-      RmsB = EffectiveMeasur(TRCK2, MaxB, MinB);
+-    }
+-    TimeMeasur(&Menu[TM1]), TimeMeasur(&Menu[TM2]);   // �ź�ʱ���������
+-    if(Menu[SYN].Val != SNGL) SmplStart();            // ��ʾ���������¿�ʼ����
+-    if(Menu[SYN].Val == SLOW) TrackClr();             // ��ʾ������������ι켣
+-  }
++  t1 = T_NOW(); TAdd(T_DRAW, t1-t0); t0 = t1;
++  if(!early && ScrnF){ CaptureDone(); SerialStream(); }
++  TAdd(T_MEAS, T_NOW()-t0);
+ }
+ /*******************************************************************************
+   ��ʾ������ȡ���ֵ
+@@ -212,7 +229,7 @@ u8 WaveFormExtract(u16 Xposi)
+         InstC = LastC+DiffC*k/1024, *p++ = InstC; 
+         InstD = LastD+DiffD*k/1024, *p++ = InstD; 
+         k += Intrp;
+-        if(++x == X_SIZE) return Status;//SCRNF;
++        if(++x == X_SIZE){ gFull = 1; return Status; }//SCRNF;
+       }
+       k -= 1024; 
+       LastA = CurrA, LastB = CurrB, LastC = CurrC, LastD = CurrD;
+diff --git a/DS213-TRAFOIA/Program/APP/Serial.c b/DS213-TRAFOIA/Program/APP/Serial.c
+new file mode 100644
+index 0000000..ebfcbb4
+--- /dev/null
++++ b/DS213-TRAFOIA/Program/APP/Serial.c
+@@ -0,0 +1,120 @@
++/* PROTOTYPE - THROWAWAY. See Serial.h. */
++#include <string.h>
++#include "Sys.h"
++#include "USB_lib.h"
++#include "USB_conf.h"
++#include "Timing.h"
++#include "Serial.h"
++#define MS      72000u                    /* clock cycles per ms */
++#define TXT_LEN 112
++#define FRM_LEN 1920
++#define IRQ_OFF() do { NVIC_DisableIRQ(USB_LP_CAN1_RX0_IRQn); __DSB(); __ISB(); } while (0)
++#define IRQ_ON()  NVIC_EnableIRQ(USB_LP_CAN1_RX0_IRQn)
++enum { IDLE, REPLY, FRAME };
++
++static u32 hdr[(16 + TXT_LEN) / 4], frm[(16 + FRM_LEN) / 4];
++static const u8 *tP, *tP2; static u32 tN, tN2; static u8 tZlp;
++static volatile u8 tx, isOpen, streamOn, lineReady, rxHeld;
++static u32 txSince, gapMin, due, lastT, lastSeq, lastMeas, nFrm;
++static u16 rxBuf[32]; static u8 rxN, rxPos, lineN; static char line[TXT_LEN];
++static u8 coding[8] = {0x00, 0xC2, 0x01, 0x00, 0, 0, 8, 0};     /* 115200 8N1; has no effect */
++
++/* ---- called with the USB interrupt off, or from it ---- */
++static void TxPump(void)                  /* next packet of the current message */
++{
++  u32 n, i; const u16 *s; vu16 *d;
++  if (!tN && tN2) { tP = tP2; tN = tN2; tN2 = 0; }
++  if (!tN && !tZlp) { tx = IDLE; return; }
++  n = tN > 64 ? 64 : tN;
++  tZlp = (n == 64 && tN == 64 && !tN2);   /* ends on a full packet: mark the end with an empty one */
++  s = (const u16 *)tP; d = (vu16 *)(ENDP3_TXADDR * 2 + PMAAddr);
++  for (i = (n + 1) / 2; i; i--) { *d = *s++; d += 2; }
++  tP += n; tN -= n;
++  SetEPTxCount(ENDP3, n); SetEPTxStatus(ENDP3, EP_TX_VALID);
++}
++static void RxPump(void)                  /* collect a line; hold the PC off while one is waiting */
++{
++  while (rxPos < rxN && !lineReady) {
++    char c = ((char *)rxBuf)[rxPos++];
++    if (c == '\n' || c == '\r') { if (lineN) { line[lineN] = 0; lineN = 0; lineReady = 1; } }
++    else if (lineN < sizeof line - 1) line[lineN++] = c;
++  }
++  if (rxPos >= rxN && rxHeld) { rxHeld = 0; SetEPRxStatus(ENDP3, EP_RX_VALID); }
++}
++static void TxAbort(void) { SetEPTxStatus(ENDP3, EP_TX_NAK); tN = tN2 = 0; tZlp = 0; tx = IDLE; }
++
++void EP3_IN_Callback(void)  { TxPump(); }
++void EP3_OUT_Callback(void)
++{
++  rxN = (u8)GetEPRxCount(ENDP3); rxPos = 0; rxHeld = 1;
++  PMAToUserBufferCopy((u8 *)rxBuf, ENDP3_RXADDR, rxN);
++  RxPump();
++}
++void SerialUsbReset(void)
++{
++  isOpen = streamOn = lineReady = rxHeld = 0; rxN = rxPos = lineN = 0; tN = tN2 = 0; tZlp = 0; tx = IDLE;
++  SetEPType(ENDP3, EP_BULK);
++  SetEPTxAddr(ENDP3, ENDP3_TXADDR); SetEPTxStatus(ENDP3, EP_TX_NAK);
++  SetEPRxAddr(ENDP3, ENDP3_RXADDR); SetEPRxCount(ENDP3, 64); SetEPRxStatus(ENDP3, EP_RX_VALID);
++  SetEPType(ENDP4, EP_INTERRUPT);
++  SetEPTxAddr(ENDP4, ENDP4_TXADDR); SetEPTxStatus(ENDP4, EP_TX_NAK); SetEPRxStatus(ENDP4, EP_RX_DIS);
++}
++void SerialOpen(u8 on)                    /* DTR: the PC opened or closed the port */
++{
++  if (on == isOpen) return;
++  isOpen = on; streamOn = 0; lineN = 0; TxAbort();
++}
++u8 *SerialLineCoding(u16 Length)
++{
++  if (Length == 0) { pInformation->Ctrl_Info.Usb_wLength = 7; return 0; }
++  return coding;
++}
++
++/* ---- main loop ---- */
++static void Send(u8 kind, const void *a, u32 na, const void *b, u32 nb)
++{
++  IRQ_OFF();
++  if (isOpen && tx == IDLE) {
++    tP = a; tN = na; tP2 = b; tN2 = nb; tZlp = 0; tx = kind; txSince = T_NOW(); TxPump();
++  }
++  IRQ_ON();
++}
++static void Head(u32 *h, u8 type, u32 len, u32 num, u32 extra)
++{
++  h[0] = 0x5344A5u | (u32)type << 24; h[1] = len; h[2] = num; h[3] = extra;
++}
++void SerialPoll(void)                     /* the PC stopped reading: give up after a second */
++{
++  if (tx == IDLE) return;
++  IRQ_OFF();
++  if (tx != IDLE && T_NOW() - txSince > 1000 * MS) TxAbort();
++  IRQ_ON();
++}
++const char *SerialLine(void) { return lineReady && tx == IDLE ? line : 0; }
++void SerialLineDone(void) { if (!lineReady) return; IRQ_OFF(); lineReady = 0; RxPump(); IRQ_ON(); }
++int  SerialReplyBusy(void) { return tx == REPLY; }
++void SerialReply(const char *txt, u32 seq, const u8 *ext, u32 n)
++{
++  memset(hdr, 0, sizeof hdr); strncpy((char *)&hdr[4], txt, TXT_LEN - 1);
++  Head(hdr, 'R', TXT_LEN + n, seq, 0);
++  Send(REPLY, hdr, sizeof hdr, ext, n);   /* 128 bytes, so the payload starts a new packet */
++}
++void SerialStreamSet(u8 on, u32 ms)
++{
++  if (ms > 1000) ms = 1000;
++  gapMin = ms * MS; due = lastT = T_NOW(); lastMeas = lastT - 1000 * MS; lastSeq = gCapSeq - 1; nFrm = 0;
++  streamOn = on;
++}
++void SerialStream(void)
++{
++  u32 now = T_NOW(); int m;
++  if (!streamOn || tx != IDLE || lineReady || !Pop[SPCL].Val) return;
++  if (gCapSeq == lastSeq) { if (now - lastT < 100 * MS) return; }     /* nothing new: 10 a second, for the settings */
++  else if ((s32)(now - due) < 0) return;
++  due += gapMin; if ((s32)(now - due) > 0) due = now;                 /* keep the average pace, do not catch up */
++  lastT = now; lastSeq = gCapSeq;
++  m = now - lastMeas > 450 * MS; if (m) lastMeas = now;
++  Head(frm, 'F', FRM_LEN, lastSeq, (u32)m | ++nFrm << 8);
++  FrameFill((u8 *)&frm[4], m);
++  Send(FRAME, frm, sizeof frm, 0, 0);
++}
+diff --git a/DS213-TRAFOIA/Program/APP/Serial.h b/DS213-TRAFOIA/Program/APP/Serial.h
+new file mode 100644
+index 0000000..5be9657
+--- /dev/null
++++ b/DS213-TRAFOIA/Program/APP/Serial.h
+@@ -0,0 +1,23 @@
++/* PROTOTYPE - THROWAWAY. USB serial port beside the disk: commands in, replies and frames out. */
++#ifndef __SERIAL_H
++#define __SERIAL_H
++#include "STM32F10x.h"
++/* Commands: one ASCII line each, the same verbs as the disk channel.
++   Messages to the PC: A5 'D' 'S' type, u32 bytes after this 16-byte header, u32 number, u32 extra.
++     'R' reply: number = response sequence; 112 bytes of text, then the payload.
++     'F' frame: number = capture number; extra = bit 0 measurements included, bits 8.. frame count;
++                then the 1920 bytes of an FRM payload. */
++/* from the USB interrupt */
++void SerialUsbReset(void);
++void SerialOpen(u8 on);
++u8  *SerialLineCoding(u16 Length);
++/* from the main loop */
++void SerialPoll(void);
++const char *SerialLine(void);             /* a complete command, or 0 while a message is going out */
++void SerialLineDone(void);
++int  SerialReplyBusy(void);
++void SerialReply(const char *txt, u32 seq, const u8 *ext, u32 n);
++void SerialStreamSet(u8 on, u32 ms);
++void SerialStream(void);                  /* send the newest capture if there is one and it is time */
++void FrameFill(u8 *d, int flag);          /* Control.c */
++#endif
+diff --git a/DS213-TRAFOIA/Program/APP/Timing.c b/DS213-TRAFOIA/Program/APP/Timing.c
+new file mode 100644
+index 0000000..3cc2eda
+--- /dev/null
++++ b/DS213-TRAFOIA/Program/APP/Timing.c
+@@ -0,0 +1,50 @@
++/* PROTOTYPE - THROWAWAY. See Timing.h. */
++#include <stdio.h>
++#include <string.h>
++#include "Sys.h"
++#include "Draw.h"
++#include "Timing.h"
++tstat gT[T_N];
++u32 gTHist[T_HIST], gCapSeq, gCapFull, gCapPart, gPassNew;
++u8  gFull, gNoSave, gMode = 7, gAvg[2];
++extern u16 Fps;
++static u32 tTop, tCyc0; static u8 arm = 1;
++static const char *const NAME[T_N] = {"pass","poll","menu","read","draw","lcdwait","meas","rest","capgap"};
++void TimingInit(void)
++{
++  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
++  DWT->CYCCNT = 0; DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
++}
++void TimingReset(void) { arm = 1; }       /* takes effect at the next pass start */
++void TAdd(u32 i, u32 c)
++{
++  tstat *t = &gT[i];
++  if (!t->n || c < t->min) t->min = c;
++  if (c > t->max) t->max = c;
++  t->n++; t->sum += c;
++}
++void TimingPass(void)                     /* top of the main loop */
++{
++  u32 now = T_NOW();
++  if (arm) {
++    memset(gT, 0, sizeof gT); memset(gTHist, 0, sizeof gTHist);
++    gCapFull = gCapPart = gPassNew = 0; tCyc0 = now; arm = 0;
++  } else {
++    u32 c = now - tTop, b = c / (72000 * 2);
++    TAdd(T_PASS, c); gTHist[b < T_HIST ? b : T_HIST - 1]++;
++  }
++  tTop = now;
++}
++int TimingText(char *o, int max)
++{
++  int d = 0; u32 i;
++  d += snprintf(o + d, max - d, "cyc=%lu seq=%lu full=%lu part=%lu fps=%u win=%lu\n", (unsigned long)T_NOW(),
++       (unsigned long)gCapSeq, (unsigned long)gCapFull, (unsigned long)gCapPart, Fps, (unsigned long)(T_NOW() - tCyc0));
++  for (i = 0; i < T_N; i++)               /* name n min max sum, microseconds at 72 MHz */
++    d += snprintf(o + d, max - d, "%s %lu %lu %lu %lu\n", NAME[i], (unsigned long)gT[i].n,
++         (unsigned long)(gT[i].min / 72), (unsigned long)(gT[i].max / 72), (unsigned long)(gT[i].sum / 72));
++  d += snprintf(o + d, max - d, "hist");
++  for (i = 0; i < T_HIST; i++) d += snprintf(o + d, max - d, " %lu", (unsigned long)gTHist[i]);
++  d += snprintf(o + d, max - d, "\n");
++  return d + 1;
++}
+diff --git a/DS213-TRAFOIA/Program/APP/Timing.h b/DS213-TRAFOIA/Program/APP/Timing.h
+new file mode 100644
+index 0000000..f7095aa
+--- /dev/null
++++ b/DS213-TRAFOIA/Program/APP/Timing.h
+@@ -0,0 +1,22 @@
++/* PROTOTYPE - THROWAWAY. Loop-pass timing and capture counting. Not for release. */
++#ifndef __TIMING_H
++#define __TIMING_H
++#include "STM32F10x.h"
++enum { T_PASS, T_POLL, T_MENU, T_READ, T_DRAW, T_LCDWAIT, T_MEAS, T_REST, T_CAPGAP, T_N };
++#define T_HIST 40                         /* 2 ms bins of the loop-pass length */
++typedef struct { u32 n, min, max; unsigned long long sum; } tstat;   /* clock cycles */
++extern tstat gT[T_N];
++extern u32 gTHist[T_HIST], gCapSeq, gCapFull, gCapPart, gPassNew;
++extern u8  gFull, gNoSave;
++#define M_EARLY 1                         /* restart the sampler before the redraw       */
++#define M_COPY  2                         /* word copies in the USB read interrupt        */
++#define M_MID   4                         /* also answer FRM part-way through the redraw  */
++extern u8  gMode, gAvg[2];
++void PollFrame(void);                     /* Control.c */
++#define T_NOW() (DWT->CYCCNT)
++void TimingInit(void);
++void TimingReset(void);
++void TimingPass(void);
++void TAdd(u32 seg, u32 cycles);
++int  TimingText(char *out, int max);
++#endif
+diff --git a/DS213-TRAFOIA/Program/MSD/USB_conf.h b/DS213-TRAFOIA/Program/MSD/USB_conf.h
+index 0dcc110..489ef2d 100644
+--- a/DS213-TRAFOIA/Program/MSD/USB_conf.h
++++ b/DS213-TRAFOIA/Program/MSD/USB_conf.h
+@@ -9,7 +9,7 @@
+ /* EP_NUM */
+ /* defines how many endpoints are used by the device */
+ /*-------------------------------------------------------------*/
+-#define EP_NUM                          (3)
++#define EP_NUM                          (5)   /* PROTOTYPE: 3 = serial data, 4 = serial notify */
+ 
+ /*-------------------------------------------------------------*/
+ /* --------------   Buffer Description Table  -----------------*/
+@@ -20,16 +20,21 @@
+ 
+ /* EP0  */
+ /* rx/tx buffer base address */
+-#define ENDP0_RXADDR        (0x18)
+-#define ENDP0_TXADDR        (0x58)
++#define ENDP0_RXADDR        (0x40)
++#define ENDP0_TXADDR        (0x80)
+ 
+ /* EP1  */
+ /* tx buffer base address */
+-#define ENDP1_TXADDR        (0x98)
++#define ENDP1_TXADDR        (0xC0)
+ 
+ /* EP2  */
+ /* Rx buffer base address */
+-#define ENDP2_RXADDR        (0xD8)
++#define ENDP2_RXADDR        (0x100)
++
++/* PROTOTYPE serial port; the last buffer ends at 0x1C8 of 0x200 */
++#define ENDP3_TXADDR        (0x140)
++#define ENDP3_RXADDR        (0x180)
++#define ENDP4_TXADDR        (0x1C0)
+ 
+ 
+ /* ISTR events */
+@@ -42,7 +47,7 @@
+ /* associated to defined endpoints */
+ //#define  EP1_IN_Callback   NOP_Process
+ #define  EP2_IN_Callback   NOP_Process
+-#define  EP3_IN_Callback   NOP_Process
++//#define  EP3_IN_Callback   NOP_Process
+ #define  EP4_IN_Callback   NOP_Process
+ #define  EP5_IN_Callback   NOP_Process
+ #define  EP6_IN_Callback   NOP_Process
+@@ -51,7 +56,7 @@
+ 
+ #define  EP1_OUT_Callback   NOP_Process
+ //#define  EP2_OUT_Callback   NOP_Process
+-#define  EP3_OUT_Callback  NOP_Process
++//#define  EP3_OUT_Callback  NOP_Process
+ #define  EP4_OUT_Callback   NOP_Process
+ #define  EP5_OUT_Callback   NOP_Process
+ #define  EP6_OUT_Callback   NOP_Process
+diff --git a/DS213-TRAFOIA/Program/MSD/USB_desc.c b/DS213-TRAFOIA/Program/MSD/USB_desc.c
+index a2061de..d59611f 100644
+--- a/DS213-TRAFOIA/Program/MSD/USB_desc.c
++++ b/DS213-TRAFOIA/Program/MSD/USB_desc.c
+@@ -8,9 +8,9 @@ const u8 MASS_DeviceDescriptor[MASS_SIZ_DEVICE_DESC] ={
+     0x01,   /* bDescriptorType */
+     0x00,   /* bcdUSB, version 2.00 */
+     0x02,
+-    0x00,   /* bDeviceClass : each interface define the device class */
+-    0x00,   /* bDeviceSubClass */
+-    0x00,   /* bDeviceProtocol */
++    0xEF,   /* PROTOTYPE: composite device with interface association */
++    0x02,   /* bDeviceSubClass */
++    0x01,   /* bDeviceProtocol */
+     0x40,   /* bMaxPacketSize0 0x40 = 64 */
+     0x83,   /* idVendor     (0483) */
+     0x04,
+@@ -32,7 +32,7 @@ const u8 MASS_ConfigDescriptor[MASS_SIZ_CONFIG_DESC] ={
+     0x02,   /* bDescriptorType: Configuration */
+     MASS_SIZ_CONFIG_DESC,
+     0x00,
+-    0x01,   /* bNumInterfaces: 1 interface */
++    0x03,   /* bNumInterfaces: disk + serial control + serial data */
+     0x01,   /* bConfigurationValue: */
+     /*      Configuration value */
+     0x00,   /* iConfiguration: */
+@@ -69,8 +69,19 @@ const u8 MASS_ConfigDescriptor[MASS_SIZ_CONFIG_DESC] ={
+     0x02,   /*Bulk endpoint type */
+     0x40,   /*Maximum packet size (64 bytes) */
+     0x00,
+-    0x00     /*Polling interval in milliseconds*/
+-    /*32*/
++    0x00,    /*Polling interval in milliseconds*/
++    /* 32: PROTOTYPE serial port (CDC ACM) */
++    8, 0x0B, 1, 2, 0x02, 0x02, 0x00, 5,             /* association: interfaces 1 and 2 */
++    9, 0x04, 1, 0, 1, 0x02, 0x02, 0x00, 5,          /* interface 1: control            */
++    5, 0x24, 0x00, 0x10, 0x01,                      /*   header, CDC 1.10              */
++    5, 0x24, 0x01, 0x00, 2,                         /*   call management               */
++    4, 0x24, 0x02, 0x02,                            /*   line coding and DTR           */
++    5, 0x24, 0x06, 1, 2,                            /*   union: control 1, data 2      */
++    7, 0x05, 0x84, 0x03, 8, 0, 255,                 /*   notify, never used            */
++    9, 0x04, 2, 0, 2, 0x0A, 0x00, 0x00, 0,          /* interface 2: data               */
++    7, 0x05, 0x83, 0x02, 64, 0, 0,                  /*   to the PC                     */
++    7, 0x05, 0x03, 0x02, 64, 0, 0                   /*   from the PC                   */
++    /*98*/
+   };
+ const u8 MASS_StringLangID[MASS_SIZ_STRING_LANGID] ={
+     MASS_SIZ_STRING_LANGID,
+@@ -97,7 +108,8 @@ u8 MASS_StringSerial[MASS_SIZ_STRING_SERIAL] ={
+     MASS_SIZ_STRING_SERIAL,
+     0x03,
+     // Serial number//
+-    'S', 0, 'T', 0, 'M', 0, '3', 0, '2', 0, '1', 0, '0', 0
++    'D', 0, 'S', 0, '2', 0, '1', 0, '3', 0,
++    '0', 0, '0', 0, '0', 0, '0', 0, '0', 0, '0', 0, '0', 0, '0', 0
+   };
+ const u8 MASS_StringInterface[MASS_SIZ_STRING_INTERFACE] ={
+     MASS_SIZ_STRING_INTERFACE,
+@@ -105,4 +117,9 @@ const u8 MASS_StringInterface[MASS_SIZ_STRING_INTERFACE] ={
+     // Interface 0: "ST Mass" //
+     'S', 0, 'T', 0, ' ', 0, 'M', 0, 'a', 0, 's', 0, 's', 0
+   };
++const u8 MASS_StringPort[MASS_SIZ_STRING_PORT] ={      // PROTOTYPE
++    MASS_SIZ_STRING_PORT,
++    0x03,
++    'D', 0, 'S', 0, '2', 0, '1', 0, '3', 0, ' ', 0, 'S', 0, 'c', 0, 'o', 0, 'p', 0, 'e', 0
++  };
+ /*********************************  END OF FILE  ******************************/
+diff --git a/DS213-TRAFOIA/Program/MSD/USB_desc.h b/DS213-TRAFOIA/Program/MSD/USB_desc.h
+index 7fa292f..7667cc7 100644
+--- a/DS213-TRAFOIA/Program/MSD/USB_desc.h
++++ b/DS213-TRAFOIA/Program/MSD/USB_desc.h
+@@ -11,12 +11,13 @@
+   #endif
+ 
+ #define MASS_SIZ_DEVICE_DESC              18
+-#define MASS_SIZ_CONFIG_DESC              32
++#define MASS_SIZ_CONFIG_DESC              98
+ 
+ #define MASS_SIZ_STRING_LANGID            4
+ #define MASS_SIZ_STRING_VENDOR            38
+ #define MASS_SIZ_STRING_PRODUCT           38
+-#define MASS_SIZ_STRING_SERIAL            26
++#define MASS_SIZ_STRING_SERIAL            28     /* "DS213" + 8 hex digits */
++#define MASS_SIZ_STRING_PORT              24
+ #define MASS_SIZ_STRING_INTERFACE         16
+ 
+ extern const u8 MASS_DeviceDescriptor[MASS_SIZ_DEVICE_DESC];
+@@ -27,6 +28,7 @@ extern const u8 MASS_StringVendor[MASS_SIZ_STRING_VENDOR];
+ extern const u8 MASS_StringProduct[MASS_SIZ_STRING_PRODUCT];
+ extern       u8 MASS_StringSerial[MASS_SIZ_STRING_SERIAL];
+ extern const u8 MASS_StringInterface[MASS_SIZ_STRING_INTERFACE];
++extern const u8 MASS_StringPort[MASS_SIZ_STRING_PORT];
+ 
+ #endif 
+ /*********************************  END OF FILE  ******************************/
+diff --git a/DS213-TRAFOIA/Program/MSD/USB_istr.h b/DS213-TRAFOIA/Program/MSD/USB_istr.h
+index d008b0f..3a6e8d9 100644
+--- a/DS213-TRAFOIA/Program/MSD/USB_istr.h
++++ b/DS213-TRAFOIA/Program/MSD/USB_istr.h
+@@ -53,6 +53,8 @@ void EP7_IN_Callback(void);
+ 
+ void EP1_OUT_Callback(void);
+ void EP2_OUT_Callback(void);
++void EP3_IN_Callback(void);               /* PROTOTYPE: Serial.c */
++void EP3_OUT_Callback(void);
+ void EP3_OUT_Callback(void);
+ void EP4_OUT_Callback(void);
+ void EP5_OUT_Callback(void);
+diff --git a/DS213-TRAFOIA/Program/MSD/USB_prop.c b/DS213-TRAFOIA/Program/MSD/USB_prop.c
+index 5366ea7..fb0d663 100644
+--- a/DS213-TRAFOIA/Program/MSD/USB_prop.c
++++ b/DS213-TRAFOIA/Program/MSD/USB_prop.c
+@@ -6,6 +6,7 @@
+ #include "USB_bot.h"
+ #include "USB_prop.h"
+ #include "USB_lib.h"
++#include "Serial.h"
+ 
+ u32 Max_Lun = 0;
+ 
+@@ -43,12 +44,13 @@ ONE_DESCRIPTOR Config_Descriptor ={
+     (u8*)MASS_ConfigDescriptor,
+     MASS_SIZ_CONFIG_DESC
+   };
+-ONE_DESCRIPTOR String_Descriptor[5] ={
++ONE_DESCRIPTOR String_Descriptor[6] ={
+     {(u8*)MASS_StringLangID, MASS_SIZ_STRING_LANGID},
+     {(u8*)MASS_StringVendor, MASS_SIZ_STRING_VENDOR},
+     {(u8*)MASS_StringProduct, MASS_SIZ_STRING_PRODUCT},
+     {(u8*)MASS_StringSerial, MASS_SIZ_STRING_SERIAL},
+     {(u8*)MASS_StringInterface, MASS_SIZ_STRING_INTERFACE},
++    {(u8*)MASS_StringPort, MASS_SIZ_STRING_PORT},
+   };
+ 
+ /*******************************************************************************
+@@ -91,6 +93,7 @@ void MASS_Reset()
+   SetEPRxCount(ENDP2, Device_Property.MaxPacketSize);
+   SetEPRxStatus(ENDP2, EP_RX_VALID);
+   SetEPTxStatus(ENDP2, EP_TX_DIS);
++  SerialUsbReset();                  // PROTOTYPE: endpoints 3 and 4
+ 
+   SetEPRxCount(ENDP0, Device_Property.MaxPacketSize);
+   SetEPRxValid(ENDP0);
+@@ -112,14 +115,23 @@ void Mass_Storage_SetConfiguration(void)
+     bDeviceState = CONFIGURED; // Device configured
+     ClearDTOG_TX(ENDP1);
+     ClearDTOG_RX(ENDP2);
++    ClearDTOG_TX(ENDP3); ClearDTOG_RX(ENDP3);
+     Bot_State = BOT_IDLE;      // set the Bot state machine to the IDLE state
+   }
+ }
+ /*******************************************************************************
+   Mass_Storage_ClearFeature: Handle the ClearFeature request.
+ *******************************************************************************/
++void Mass_Storage_SetInterface(void)     // PROTOTYPE
++{
++  if (pInformation->USBwIndex0 == 2) { ClearDTOG_TX(ENDP3); ClearDTOG_RX(ENDP3); }
++}
+ void Mass_Storage_ClearFeature(void)
+ {
++  if ((pInformation->USBwIndex0 & 0x7F) == ENDP3) {    // PROTOTYPE: not a disk endpoint
++    if (pInformation->USBwIndex0 & 0x80) ClearDTOG_TX(ENDP3); else ClearDTOG_RX(ENDP3);
++    return;
++  }
+   /* when the host send a CBW with invalid signature or invalid length the two
+      Endpoints (IN & OUT) shall stall until receiving a Mass Storage Reset    */
+   if (CBW.dSignature != BOT_CBW_SIGNATURE)
+@@ -159,6 +171,9 @@ RESULT MASS_Data_Setup(u8 RequestNo)
+       && (pInformation->USBwIndex == 0) && (pInformation->USBwLength == 0x01))
+   {
+     CopyRoutine = Get_Max_Lun;
++  } else if ((Type_Recipient == (CLASS_REQUEST | INTERFACE_RECIPIENT))
++      && (pInformation->USBwIndex0 == 1) && (RequestNo == 0x20 || RequestNo == 0x21)) {
++    CopyRoutine = SerialLineCoding;     // PROTOTYPE: set / get line coding, stored only
+   } else   return USB_UNSUPPORT;
+   if (CopyRoutine == NULL)  return USB_UNSUPPORT;
+   pInformation->Ctrl_Info.CopyData = CopyRoutine;
+@@ -181,6 +196,10 @@ RESULT MASS_NoData_Setup(u8 RequestNo)
+     Bot_State = BOT_IDLE;
+     return USB_SUCCESS;
+   }
++  if ((Type_Recipient == (CLASS_REQUEST | INTERFACE_RECIPIENT)) && (pInformation->USBwIndex0 == 1)) {
++    if (RequestNo == 0x22) { SerialOpen(pInformation->USBwValue0 & 1); return USB_SUCCESS; }   // PROTOTYPE: DTR
++    if (RequestNo == 0x23) return USB_SUCCESS;                                                 // break
++  }
+   return USB_UNSUPPORT;
+ }
+ /*******************************************************************************
+@@ -190,7 +209,7 @@ RESULT MASS_NoData_Setup(u8 RequestNo)
+ RESULT MASS_Get_Interface_Setting(u8 Interface, u8 AlternateSetting)
+ {
+   if (AlternateSetting > 0)  return USB_UNSUPPORT;// in this application we don't have AlternateSetting
+-  else if (Interface > 0)  return USB_UNSUPPORT;  // in this application we have only 1 interfaces
++  else if (Interface > 2)  return USB_UNSUPPORT;  // PROTOTYPE: disk, serial control, serial data
+   return USB_SUCCESS;
+ }
+ /*******************************************************************************
+@@ -233,27 +252,8 @@ Get_SerialNum :   Create the serial number string descriptor.
+ *******************************************************************************/
+ void Get_SerialNum(void)
+ {
+-  u32 Device_Serial0, Device_Serial1, Device_Serial2;
+-
+-   Device_Serial0 = *(vu32*)(0x1FFFF7E8);
+-   Device_Serial1 = *(vu32*)(0x1FFFF7EC);
+-   Device_Serial2 = *(vu32*)(0x1FFFF7F0);
+-
+-  if (Device_Serial0 != 0){
+-    MASS_StringSerial[ 2] = (u8)( Device_Serial0 & 0x000000FF);
+-    MASS_StringSerial[ 4] = (u8)((Device_Serial0 & 0x0000FF00) >> 8);
+-    MASS_StringSerial[ 6] = (u8)((Device_Serial0 & 0x00FF0000) >> 16);
+-    MASS_StringSerial[ 8] = (u8)((Device_Serial0 & 0xFF000000) >> 24);
+-
+-    MASS_StringSerial[10] = (u8)( Device_Serial1 & 0x000000FF);
+-    MASS_StringSerial[12] = (u8)((Device_Serial1 & 0x0000FF00) >> 8);
+-    MASS_StringSerial[14] = (u8)((Device_Serial1 & 0x00FF0000) >> 16);
+-    MASS_StringSerial[16] = (u8)((Device_Serial1 & 0xFF000000) >> 24);
+-
+-    MASS_StringSerial[18] = (u8)( Device_Serial2 & 0x000000FF);
+-    MASS_StringSerial[20] = (u8)((Device_Serial2 & 0x0000FF00) >> 8);
+-    MASS_StringSerial[22] = (u8)((Device_Serial2 & 0x00FF0000) >> 16);
+-    MASS_StringSerial[24] = (u8)((Device_Serial2 & 0xFF000000) >> 24);
+-  }
++  /* PROTOTYPE: "DS213" + a readable hash of the chip ID; it becomes the port name */
++  u32 id = *(vu32*)(0x1FFFF7E8) ^ (*(vu32*)(0x1FFFF7EC) * 31) ^ (*(vu32*)(0x1FFFF7F0) * 131), i;
++  for (i = 0; i < 8; i++) MASS_StringSerial[12+2*i] = "0123456789ABCDEF"[(id >> (28-4*i)) & 15];
+ }
+ /*********************************  END OF FILE  ******************************/
+diff --git a/DS213-TRAFOIA/Program/MSD/USB_prop.h b/DS213-TRAFOIA/Program/MSD/USB_prop.h
+index ed3bed3..3a39704 100644
+--- a/DS213-TRAFOIA/Program/MSD/USB_prop.h
++++ b/DS213-TRAFOIA/Program/MSD/USB_prop.h
+@@ -9,7 +9,7 @@
+ #define Mass_Storage_GetConfiguration          NOP_Process
+ /* #define Mass_Storage_SetConfiguration          NOP_Process*/
+ #define Mass_Storage_GetInterface              NOP_Process
+-#define Mass_Storage_SetInterface              NOP_Process
++void Mass_Storage_SetInterface(void);      /* PROTOTYPE: resets the serial data toggles */
+ #define Mass_Storage_GetStatus                 NOP_Process
+ /* #define Mass_Storage_ClearFeature              NOP_Process*/
+ #define Mass_Storage_SetEndPointFeature        NOP_Process

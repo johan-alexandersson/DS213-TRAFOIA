@@ -1,5 +1,5 @@
 {
-  "rootFiles": ["AGENTS.md", "CLAUDE.md", "LICENSE", "README.md", ".gitignore", ".layout.json", ".mcp.json"],
+  "rootFiles": ["AGENTS.md", "CLAUDE.md", "LICENSE", "README.md", "GLOSSARY.md", ".gitignore", ".layout.json", ".mcp.json"],
   "ruleDocs": [
     "docs/DESIGN.md",
     "docs/FINDINGS.md",

@@ -1,0 +1,402 @@
+diff --git a/DS213-TRAFOIA/Makefile b/DS213-TRAFOIA/Makefile
+index 2c2e8a0..6e734ff 100644
+--- a/DS213-TRAFOIA/Makefile
++++ b/DS213-TRAFOIA/Makefile
+@@ -46,6 +46,7 @@ Program/APP/Calibrat.c \
+ Program/APP/Draw.c \
+ Program/APP/Main.c \
+ Program/APP/Control.c \
++Program/APP/Timing.c \
+ Program/APP/Decode.c \
+ Program/APP/Menu.c \
+ Program/APP/Process.c \
+diff --git a/DS213-TRAFOIA/Program/APP/Control.c b/DS213-TRAFOIA/Program/APP/Control.c
+index 8b12b8f..e31aad8 100644
+--- a/DS213-TRAFOIA/Program/APP/Control.c
++++ b/DS213-TRAFOIA/Program/APP/Control.c
+@@ -77,6 +77,7 @@
+ 
+   See docs/DESIGN.md (Path FACTORY).
+ *******************************************************************************/
++#include "Timing.h"
+ #include "Sys.h"
+ #include "Control.h"
+ #include "Decode.h"                 /* project: on-device logic/protocol decoder */
+@@ -106,7 +107,7 @@ static volatile u8  gCmdBuf[CMD_MAX];
+ static volatile u8  gCmdReady;
+ static volatile u8  gRspBuf[CMD_MAX];
+ static volatile u32 gRspSeq;
+-static volatile u8  gExtBuf[EXT_MAX];   /* last CAP (binary) or MEAS (ASCII) blob */
++static volatile u8  __attribute__((aligned(4))) gExtBuf[EXT_MAX];   /* last CAP (binary) or MEAS (ASCII) blob */
+ static volatile u16 gExtLen;            /* >0 once a CAP/MEAS payload is staged    */
+ 
+ static u32 CmdSectAddr(void) { return (SectorAmnt >= 2) ? (SectorAmnt - 2) * SectorSize : 0xFFFFFFFF; }
+@@ -132,6 +133,14 @@ int ControlDiskRead(u8 *pBuf, u32 Addr, u16 n)
+   if (!Pop[SPCL].Val)        return 0;             /* PC link OFF -> plain disk  */
+   if (Addr != RspSectAddr()) return 0;
+   u32 i;
++  if (gMode & M_COPY) {                                  /* PROTOTYPE: Cortex-M3 allows unaligned words */
++    u32 *w = (u32 *)pBuf, *e = (u32 *)(pBuf + n); const u32 *x = (const u32 *)gExtBuf;
++    u32 *p0 = (u32 *)(pBuf + CAP_OFF), *p1 = p0;
++    if (gExtLen && (u32)CAP_OFF + gExtLen <= n) p1 = p0 + (gExtLen + 3) / 4;
++    while (w < p0) *w++ = 0;
++    while (w < p1) *w++ = *x++;
++    while (w < e)  *w++ = 0;
++  } else
+   for (i = 0; i < n; i++) pBuf[i] = 0;
+   for (i = 0; i < 8; i++) pBuf[i] = (u8)RSP_MAGIC[i];
+   pBuf[8]  = (u8)(gRspSeq);
+@@ -139,7 +148,7 @@ int ControlDiskRead(u8 *pBuf, u32 Addr, u16 n)
+   pBuf[10] = (u8)(gRspSeq >> 16);
+   pBuf[11] = (u8)(gRspSeq >> 24);
+   for (i = 0; i < CMD_MAX - 1 && gRspBuf[i]; i++) pBuf[12 + i] = gRspBuf[i];
+-  if (gExtLen && (u32)CAP_OFF + gExtLen <= n)            /* append CAP/MEAS blob */
++  if (!(gMode & M_COPY) && gExtLen && (u32)CAP_OFF + gExtLen <= n)  /* append CAP/MEAS blob */
+     for (i = 0; i < gExtLen; i++) pBuf[CAP_OFF + i] = gExtBuf[i];
+   return 1;
+ }
+@@ -190,14 +199,13 @@ static int MeasChannel(int ch, char *out, int outsz)
+ {
+   I32STR_RES Num;
+   char *d   = out;
+-  u8  dev   = ch ? B_D_CH : A_C_CH;
+   u32 rng   = Menu[ch ? RNB : RNA].Val;
+   s32 base  = (rng < 10) ? (s32)cYSCALE[rng] : 0;
+   if (Menu[ch ? CPB : CPA].Val >= 3) base *= 10; /* x10 probe (DC10/AC10) -> scale reported V */
+   s32 yn    = Yn[ch];
+-  u8  vmax  = FPGA_ByteRd(dev, VMAX);
+-  u8  vmin  = FPGA_ByteRd(dev, VMIN);
+-  u8  vavg  = FPGA_ByteRd(dev, VAVG);
++  u8  vmax  = (u8)(ch ? MaxB : MaxA);        /* PROTOTYPE: latched with the trace */
++  u8  vmin  = (u8)(ch ? MinB : MinA);
++  u8  vavg  = gAvg[ch ? 1 : 0];
+   u32 vpp   = (vmax > vmin) ? (u32)(vmax - vmin) : 0;
+   (void)outsz;
+ 
+@@ -252,6 +260,34 @@ static int MeasChannel(int ch, char *out, int outsz)
+ static void AutoSet(void);              /* defined below: one-button auto V/div+time/div+pos */
+ static void ResetChannels(void);        /* defined below: zero all traces + cursors          */
+ 
++/* PROTOTYPE: one reply with all a GUI round needs. Payload offsets: 0 tracks (4*360),
++   1440 Menu[].Val u16 x26, 1492 Menu[].Src x26, 1518 Yn x4, 1522 Vt x4, 1526 Fps,
++   1536 / 1728 MEAS text of A / B (only with FRM 1). Reply: FRM <flag> <capture number>. */
++extern u16 Fps;
++static void FrameReply(const char *cmd)
++{
++  const char *p = cmd + 3; int flag = ParseInt(&p); u32 i, t; char rsp[40];
++  u8 *d = (u8 *)gExtBuf;
++  for (i = 0; i < CAP_LEN; i++) for (t = 0; t < 4; t++) d[t * CAP_LEN + i] = Track[t + i * 4];
++  for (i = 0; i < ITEM_END; i++) {
++    d[1440 + 2 * i] = (u8)Menu[i].Val; d[1441 + 2 * i] = (u8)(Menu[i].Val >> 8);
++    d[1492 + i] = Menu[i].Src;
++  }
++  for (i = 0; i < 4; i++) { d[1518 + i] = (u8)Yn[i]; d[1522 + i] = (u8)Vt[i]; }
++  d[1526] = (u8)Fps;
++  if (flag == 1) { MeasChannel(0, (char *)d + 1536, 192); MeasChannel(1, (char *)d + 1728, 192); }
++  else           d[1536] = d[1728] = 0;
++  gExtLen = 1920;
++  snprintf(rsp, sizeof rsp, "FRM %d %lu", flag, (unsigned long)gCapSeq);
++  SetRsp(rsp);
++}
++void PollFrame(void)                      /* from the redraw: reads state only, so safe there */
++{
++  if (gCmdReady && Pop[SPCL].Val && memcmp((const char *)gCmdBuf, "FRM", 3) == 0) {
++    FrameReply((const char *)gCmdBuf); gCmdReady = 0;
++  }
++}
++
+ static void ApplyCommand(const char *cmd)
+ {
+   char rsp[CMD_MAX];
+@@ -280,7 +316,7 @@ static void ApplyCommand(const char *cmd)
+       for (i = 0; i < CAP_LEN; i++)
+         gExtBuf[t * CAP_LEN + i] = Track[t + i * 4];
+     gExtLen = (u16)(4 * CAP_LEN);
+-    snprintf(rsp, sizeof rsp, "CPA 4 %d", 4 * CAP_LEN);
++    snprintf(rsp, sizeof rsp, "CPA 4 %d %lu", 4 * CAP_LEN, (unsigned long)gCapSeq);
+     SetRsp(rsp);
+   } else if (cmd[0] == 'C' && cmd[1] == 'A' && cmd[2] == 'P') {
+     const char *p = cmd + 3;
+@@ -444,6 +480,19 @@ static void ApplyCommand(const char *cmd)
+     /* ZERO -- all traces + cursors back to screen centre (Menu long-press). */
+     ResetChannels();
+     SetRsp("OK ZERO");
++  } else if (memcmp(cmd, "FRM", 3) == 0) {             /* PROTOTYPE */
++    FrameReply(cmd);
++  } else if (memcmp(cmd, "TIMO", 4) == 0) {            /* PROTOTYPE: TIMO <mode bits> */
++    const char *p = cmd + 4; gMode = (u8)ParseInt(&p);
++    snprintf(rsp, sizeof rsp, "OK TIMO %u", gMode); SetRsp(rsp);
++  } else if (memcmp(cmd, "TIMR", 4) == 0) {            /* PROTOTYPE: restart the statistics */
++    TimingReset(); SetRsp("OK TIMR");
++  } else if (memcmp(cmd, "TIMG", 4) == 0) {            /* PROTOTYPE: read them */
++    gExtLen = (u16)TimingText((char *)gExtBuf, EXT_MAX);
++    snprintf(rsp, sizeof rsp, "TMG %u", (unsigned)gExtLen); SetRsp(rsp);
++  } else if (memcmp(cmd, "TIMS", 4) == 0) {            /* PROTOTYPE: TIMS 1 = hold auto-save off */
++    const char *p = cmd + 4; gNoSave = (u8)ParseInt(&p);
++    snprintf(rsp, sizeof rsp, "OK TIMS %u", gNoSave); SetRsp(rsp);
+   } else if (cmd[0] == 'P' && cmd[1] == 'I' && cmd[2] == 'N' && cmd[3] == 'G') {
+     SetRsp("PONG");
+   } else {
+@@ -788,6 +837,7 @@ void AutoSave(void)
+   static u32 prevSum, savedSum = 0xFFFFFFFF;     /* != any state -> one save post-boot */
+   static u16 chgSec;
+   static u8  init;
++  if (gNoSave) return;                              /* PROTOTYPE */
+   u32 sum = SettingsSum();
+   if (!init) { prevSum = sum; chgSec = Sec_Cnt; init = 1; return; }
+   if (sum != prevSum) { prevSum = sum; chgSec = Sec_Cnt; return; }   /* still changing */
+diff --git a/DS213-TRAFOIA/Program/APP/Draw.c b/DS213-TRAFOIA/Program/APP/Draw.c
+index e845367..f646acb 100644
+--- a/DS213-TRAFOIA/Program/APP/Draw.c
++++ b/DS213-TRAFOIA/Program/APP/Draw.c
+@@ -1,6 +1,7 @@
+ /******************** (C) COPYRIGHT 2018 e-Design Co.,Ltd. *********************
+   DS213_APP Draw.c                                               Author : bure
+ *******************************************************************************/
++#include "Timing.h"
+ #include "Draw.h"
+ #include "Sys.h"
+ 
+@@ -421,6 +422,7 @@ void DisplayWaveForm(void)
+   u16 V2F = Menu[V_2].Flg & INVR;                            // V2 �α���ʾ��־
+   u16 VtF = Menu[V_T].Flg & INVR;                            // Vt �α���ʾ��־
+   
++  u32 tw = 0, tq;
+   FpsCnt++;
+   LCD_WrBlock(MIN_X, MIN_Y, MIN_X+X_SIZE, MIN_Y+Y_SIZE);          // ����ʾ����
+   for(u32 Col = X_BASE; Col <= X_SIZE; Col++){
+@@ -509,8 +511,10 @@ void DisplayWaveForm(void)
+         }
+       }
+     }
+-    Hw.pLCD_DmaWait();
++    tq = T_NOW(); Hw.pLCD_DmaWait(); tw += T_NOW()-tq;
+     Hw.pLCD_DmaSend((u32)p, Y_SIZE + 1);
++    if(Col == X_SIZE) TAdd(T_LCDWAIT, tw);
++    if((gMode & M_MID) && (Col == 120 || Col == 240)) PollFrame();
+   }
+   Hw.pLCD_DmaWait(); 
+ }
+diff --git a/DS213-TRAFOIA/Program/APP/Main.c b/DS213-TRAFOIA/Program/APP/Main.c
+index 101c315..fc04fc8 100644
+--- a/DS213-TRAFOIA/Program/APP/Main.c
++++ b/DS213-TRAFOIA/Program/APP/Main.c
+@@ -64,6 +64,7 @@
+                       
+ 
+ *******************************************************************************/
++#include "Timing.h"
+ #include "Sys.h"
+ #include "DS213Bios.h"
+ #include "Control.h"                                  // project: host/LLM control hook
+@@ -138,11 +139,16 @@ void main(void)
+   
+   //****************************** ϵͳ��ѭ������ ******************************
+   KeyAct = 0;
++  TimingInit();
+   while (1){
++    TimingPass(); u32 t0 = T_NOW(), t1;                      // PROTOTYPE timing
+     PollControl();                                           // project: apply host/LLM config
+     AutoSave();                                              // project: persist last-used settings
++    t1 = T_NOW(); TAdd(T_POLL, t1-t0); t0 = t1;
+     UpdtMainMenu();                                           //����������˵�
++    t1 = T_NOW(); TAdd(T_MENU, t1-t0);
+     DispSync();                                               // ��ʾͬ������ 
++    t0 = T_NOW();
+     if(PopUpdt){
+       UpdtPopMenu();                                          // ���µ������˵�
+       PopUpdt = 0;
+@@ -296,6 +302,7 @@ void main(void)
+       PwrDownSt = 0;
+       PD_Cnt = Pop[SPDT].Val*60;                              // �������߼�ʱ��
+     }
++    TAdd(T_REST, T_NOW()-t0);
+   }
+   //****************************************************************************   
+ }
+diff --git a/DS213-TRAFOIA/Program/APP/Menu.c b/DS213-TRAFOIA/Program/APP/Menu.c
+index 9deaa12..f156543 100644
+--- a/DS213-TRAFOIA/Program/APP/Menu.c
++++ b/DS213-TRAFOIA/Program/APP/Menu.c
+@@ -1,6 +1,7 @@
+ /********************* (C) COPYRIGHT 2018 e-Design Co.,Ltd. ********************
+   DS213_APP Menu.c                                               Author : bure
+ *******************************************************************************/
++#include "Timing.h"
+ #include "Sys.h"
+ #include "Menu.h"
+ 
+@@ -251,7 +252,7 @@ void UpdtMainMenu(void)
+             if(My == 0) Void = 1;
+           break;
+           case AVG:
+-            My  *= FPGA_ByteRd(ChAB, VAVG)-Yn[ChAB];
++            My  *= gAvg[ChAB]-Yn[ChAB];
+           break;
+           case D_V: 
+             My *= Menu[V_1].Val-Menu[V_2].Val;
+diff --git a/DS213-TRAFOIA/Program/APP/Process.c b/DS213-TRAFOIA/Program/APP/Process.c
+index f4c3bbb..3af38c9 100644
+--- a/DS213-TRAFOIA/Program/APP/Process.c
++++ b/DS213-TRAFOIA/Program/APP/Process.c
+@@ -4,6 +4,7 @@
+ #include "Process.h"
+ #include "DS213Bios.h"
+ #include "Sys.h"
++#include "Timing.h"
+ 
+ u8   WaveFormExtract(u16 Xposi);
+ u8   EffectiveMeasur(u8 CHn, u8 MaxV, u8 MinV);
+@@ -97,14 +98,29 @@ u8 EffectiveMeasur(u8 CHn, u8 MaxV, u8 MinV)
+ /*******************************************************************************
+   ��ʾͬ������
+ *******************************************************************************/
++static void CaptureDone(void)                          // PROTOTYPE: was the if(ScrnF) block below
++{
++  gAvg[0] = FPGA_ByteRd(A_C_CH, VAVG), gAvg[1] = FPGA_ByteRd(B_D_CH, VAVG);
++    MaxA = FPGA_ByteRd(A_C_CH, VMAX), MinA = FPGA_ByteRd(A_C_CH, VMIN);
++    MaxB = FPGA_ByteRd(B_D_CH, VMAX), MinB = FPGA_ByteRd(B_D_CH, VMIN);
++    if(Menu[VM1].Val == RMS || Menu[VM2].Val == RMS){
++      RmsA = EffectiveMeasur(TRCK1, MaxA, MinA);      // ��Чֵ����
++      RmsB = EffectiveMeasur(TRCK2, MaxB, MinB);
++    }
++    TimeMeasur(&Menu[TM1]), TimeMeasur(&Menu[TM2]);   // �ź�ʱ���������
++    if(Menu[SYN].Val != SNGL) SmplStart();            // ��ʾ���������¿�ʼ����
++    if(Menu[SYN].Val == SLOW) TrackClr();             // ��ʾ������������ι켣
++  }
+ void DispSync(void)
+ {
++  u8 early = (gMode & M_EARLY) && Menu[SYN].Val != SLOW; // SLOW clears the trace afterwards
+   u32 ViewPosi = 30*Menu[XNP].Val*BASE_KP1[Menu[TIM].Val]/1024; // ��ֵ����
+   
+   u32 Status = FPGA_CtrlRW(CH_A, SMPL_ST) | FPGA_CtrlRW(CH_B, SMPL_ST);
+   if(Status & TRIGG) Trigg = 1;
+   if(Status & SCRNF) ScrnF = 1;
+   
++  u32 t0 = T_NOW(), t1; gFull = 0;
+   switch(Menu[SYN].Val){
+     case AUTO:                                        // AUTO Mode 
+       if(Trigg || ScrnF) WaveFormExtract(ViewPosi);   // ��ָ������λ�ÿ�ʼ��ȡ
+@@ -125,18 +141,18 @@ void DispSync(void)
+       WaveFormExtract(0);                             // ��ͷ��ʼ��ȡ
+     break;
+   }
+-  DisplayWaveForm();                                  // ��ʾ��ȡ�Ĳ���
+-  if(ScrnF){
+-    MaxA = FPGA_ByteRd(A_C_CH, VMAX), MinA = FPGA_ByteRd(A_C_CH, VMIN);
+-    MaxB = FPGA_ByteRd(B_D_CH, VMAX), MinB = FPGA_ByteRd(B_D_CH, VMIN);
+-    if(Menu[VM1].Val == RMS || Menu[VM2].Val == RMS){
+-      RmsA = EffectiveMeasur(TRCK1, MaxA, MinA);      // ��Чֵ����
+-      RmsB = EffectiveMeasur(TRCK2, MaxB, MinB);
+-    }
+-    TimeMeasur(&Menu[TM1]), TimeMeasur(&Menu[TM2]);   // �ź�ʱ���������
+-    if(Menu[SYN].Val != SNGL) SmplStart();            // ��ʾ���������¿�ʼ����
+-    if(Menu[SYN].Val == SLOW) TrackClr();             // ��ʾ������������ι켣
++  t1 = T_NOW(); TAdd(T_READ, t1-t0); t0 = t1;
++  if(ScrnF && Menu[RUN].Val != HOLD){                   // PROTOTYPE: a capture completed
++    static u32 last; u32 now = T_NOW();
++    if(gFull){ gCapSeq++; gCapFull++; if(gT[T_PASS].n) TAdd(T_CAPGAP, now-last); last = now; }
++    else gCapPart++;                                    // completed, but the trace was not fully read
+   }
++  if(early && ScrnF) CaptureDone();                     // PROTOTYPE: sample during the redraw
++  t0 = T_NOW();
++  DisplayWaveForm();                                  // ��ʾ��ȡ�Ĳ���
++  t1 = T_NOW(); TAdd(T_DRAW, t1-t0); t0 = t1;
++  if(!early && ScrnF) CaptureDone();
++  TAdd(T_MEAS, T_NOW()-t0);
+ }
+ /*******************************************************************************
+   ��ʾ������ȡ���ֵ
+@@ -212,7 +228,7 @@ u8 WaveFormExtract(u16 Xposi)
+         InstC = LastC+DiffC*k/1024, *p++ = InstC; 
+         InstD = LastD+DiffD*k/1024, *p++ = InstD; 
+         k += Intrp;
+-        if(++x == X_SIZE) return Status;//SCRNF;
++        if(++x == X_SIZE){ gFull = 1; return Status; }//SCRNF;
+       }
+       k -= 1024; 
+       LastA = CurrA, LastB = CurrB, LastC = CurrC, LastD = CurrD;
+diff --git a/DS213-TRAFOIA/Program/APP/Timing.c b/DS213-TRAFOIA/Program/APP/Timing.c
+new file mode 100644
+index 0000000..3cc2eda
+--- /dev/null
++++ b/DS213-TRAFOIA/Program/APP/Timing.c
+@@ -0,0 +1,50 @@
++/* PROTOTYPE - THROWAWAY. See Timing.h. */
++#include <stdio.h>
++#include <string.h>
++#include "Sys.h"
++#include "Draw.h"
++#include "Timing.h"
++tstat gT[T_N];
++u32 gTHist[T_HIST], gCapSeq, gCapFull, gCapPart, gPassNew;
++u8  gFull, gNoSave, gMode = 7, gAvg[2];
++extern u16 Fps;
++static u32 tTop, tCyc0; static u8 arm = 1;
++static const char *const NAME[T_N] = {"pass","poll","menu","read","draw","lcdwait","meas","rest","capgap"};
++void TimingInit(void)
++{
++  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
++  DWT->CYCCNT = 0; DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
++}
++void TimingReset(void) { arm = 1; }       /* takes effect at the next pass start */
++void TAdd(u32 i, u32 c)
++{
++  tstat *t = &gT[i];
++  if (!t->n || c < t->min) t->min = c;
++  if (c > t->max) t->max = c;
++  t->n++; t->sum += c;
++}
++void TimingPass(void)                     /* top of the main loop */
++{
++  u32 now = T_NOW();
++  if (arm) {
++    memset(gT, 0, sizeof gT); memset(gTHist, 0, sizeof gTHist);
++    gCapFull = gCapPart = gPassNew = 0; tCyc0 = now; arm = 0;
++  } else {
++    u32 c = now - tTop, b = c / (72000 * 2);
++    TAdd(T_PASS, c); gTHist[b < T_HIST ? b : T_HIST - 1]++;
++  }
++  tTop = now;
++}
++int TimingText(char *o, int max)
++{
++  int d = 0; u32 i;
++  d += snprintf(o + d, max - d, "cyc=%lu seq=%lu full=%lu part=%lu fps=%u win=%lu\n", (unsigned long)T_NOW(),
++       (unsigned long)gCapSeq, (unsigned long)gCapFull, (unsigned long)gCapPart, Fps, (unsigned long)(T_NOW() - tCyc0));
++  for (i = 0; i < T_N; i++)               /* name n min max sum, microseconds at 72 MHz */
++    d += snprintf(o + d, max - d, "%s %lu %lu %lu %lu\n", NAME[i], (unsigned long)gT[i].n,
++         (unsigned long)(gT[i].min / 72), (unsigned long)(gT[i].max / 72), (unsigned long)(gT[i].sum / 72));
++  d += snprintf(o + d, max - d, "hist");
++  for (i = 0; i < T_HIST; i++) d += snprintf(o + d, max - d, " %lu", (unsigned long)gTHist[i]);
++  d += snprintf(o + d, max - d, "\n");
++  return d + 1;
++}
+diff --git a/DS213-TRAFOIA/Program/APP/Timing.h b/DS213-TRAFOIA/Program/APP/Timing.h
+new file mode 100644
+index 0000000..f7095aa
+--- /dev/null
++++ b/DS213-TRAFOIA/Program/APP/Timing.h
+@@ -0,0 +1,22 @@
++/* PROTOTYPE - THROWAWAY. Loop-pass timing and capture counting. Not for release. */
++#ifndef __TIMING_H
++#define __TIMING_H
++#include "STM32F10x.h"
++enum { T_PASS, T_POLL, T_MENU, T_READ, T_DRAW, T_LCDWAIT, T_MEAS, T_REST, T_CAPGAP, T_N };
++#define T_HIST 40                         /* 2 ms bins of the loop-pass length */
++typedef struct { u32 n, min, max; unsigned long long sum; } tstat;   /* clock cycles */
++extern tstat gT[T_N];
++extern u32 gTHist[T_HIST], gCapSeq, gCapFull, gCapPart, gPassNew;
++extern u8  gFull, gNoSave;
++#define M_EARLY 1                         /* restart the sampler before the redraw       */
++#define M_COPY  2                         /* word copies in the USB read interrupt        */
++#define M_MID   4                         /* also answer FRM part-way through the redraw  */
++extern u8  gMode, gAvg[2];
++void PollFrame(void);                     /* Control.c */
++#define T_NOW() (DWT->CYCCNT)
++void TimingInit(void);
++void TimingReset(void);
++void TimingPass(void);
++void TAdd(u32 seg, u32 cycles);
++int  TimingText(char *out, int max);
++#endif

@@ -90,6 +90,14 @@ calibrate, capture, decode, screenshot…). Point any MCP client at it — see
 | [docs/CREDITS.md](docs/CREDITS.md) | Third-party projects, licences and attributions. |
 | [docs/code.md](docs/code.md) | Code map for `tools/checks/` and `tools/screenshots/`. |
 | [docs/moves.md](docs/moves.md) | Log of any future path moves in this repo. |
+| [GLOSSARY.md](GLOSSARY.md) | Terms used in the research notes below. |
+| [docs/research/serial-port.md](docs/research/serial-port.md) | The USB serial port and the capture stream. |
+| [docs/research/gapless.md](docs/research/gapless.md) | Recording without gaps, and the first roll view. |
+| [docs/research/one-exchange.md](docs/research/one-exchange.md) | A whole GUI round in one reply. |
+| [docs/research/loop-timing.md](docs/research/loop-timing.md) | How fast the scope captures and redraws. |
+| [docs/research/round-timing.md](docs/research/round-timing.md) | Where the time of one GUI round goes. |
+| [docs/research/pull-requests.md](docs/research/pull-requests.md) | Order and text of the planned pull requests. |
+| [docs/archive/live-gui-tree.md](docs/archive/live-gui-tree.md) | The finished design tree for the faster browser GUI. |
 
 ## Repo map
 
