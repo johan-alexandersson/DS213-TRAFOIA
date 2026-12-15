@@ -237,7 +237,7 @@ static const char *gMsg;              /* short status line (e.g. "no edges")   *
    raw_sample_ns = (time_per_div / 30 px) * 1024 / BASE_KP1[TIM]  (matches the OEM
    pixel<->sample interpolation in WaveFormExtract). baud 0 = AUTO (estimate from
    the shortest run). Set the scope timebase so a frame fits in 4096 samples.     */
-static const u32 TDIV_NS[22] = {
+const u32 TDIV_NS[22] = {                /* project: also used by Process.c */
   1000000000u, 500000000u, 200000000u, 100000000u, 50000000u, 20000000u,
   10000000u, 5000000u, 2000000u, 1000000u, 500000u, 200000u,
   100000u, 50000u, 20000u, 10000u, 5000u, 2000u, 1000u, 500u, 200u, 100u };

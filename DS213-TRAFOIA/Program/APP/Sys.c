@@ -68,6 +68,7 @@ static u16 gSwpCnt;                 // project: sweep tick divider counter
 static u32 gPrng = 0x2545F491;      // project: noise PRNG state (xorshift32)
 u16  KeyAct = 0, Vsum = 3600*8;
 vu8  LongKey = 0;                   // project: 0=none, 1..4 = key that long-pressed
+vu32 MsTick, ArmedAt;               // project: milliseconds; MsTick when SmplStart() last armed
 
 /*******************************************************************************
   USB �豸��λ
@@ -101,6 +102,7 @@ void SysInt(void)
 {
   static u16 LastEnc, LastSt, Cnt_20mS, CursorCnt, Cnt_mS, LED_Dir, LED_Pwm;
   if (Dly_mS != 0) Dly_mS--;
+  MsTick++;                                              // project
   Cnt_mS++;
   if(Cnt_mS%2 == 0){                                     // �������������� 2mS
     u16 EncdInp = (*Hw.pEa_St << 12)|(*Hw.pEb_St << 13)|
@@ -233,7 +235,7 @@ void SmplStart(void)
   FPGA_ByteWr(B_D_CH, TRIG_VOLT, Vt[CH_B]);
   SetTriggTyp(Menu[TRG].Val, Menu[V_T].Src); // ���ô���ģʽ
   
-  Trigg = 0, ScrnF = 0;                      // ����״̬��λ
+  Trigg = 0, ScrnF = 0, ArmedAt = MsTick;    // project: ArmedAt; ����״̬��λ
   *Hw.pOut_Clr = 1, *Hw.pOut_Clr = 0;        // FPGA ������ʼ
 }
 /*******************************************************************************

@@ -179,6 +179,11 @@ and every reply is matched to its command (verb+args+seq) — a 2-ch GUI frame i
 - **The sampler restarts before the LCD redraw**, not after it (`DispSync()`/`CaptureDone()` in `Process.c`), so
   nearly every redraw shows a new capture. The FPGA's min/max/average belong to the *next* capture from then on:
   read `MaxA`/`MinA`/`AvgAB[]`, not `FPGA_ByteRd(.., VMAX)`. `SLOW` mode keeps the OEM order. `CapSeq` counts captures.
+- **Views away from the trigger stay triggered** (`DispSync()` in `Process.c`). The FPGA buffer is circular: reading past where
+  the sampler writes gives the previous pass, so a view that starts after the trigger is read only once the record is `FULL`
+  (fewer captures out there, ~12/s at 500 µs/div). The sampler re-arms only after the whole view is read, and not while no
+  capture is shown, so Normal can trigger far back. Auto draws without a trigger only after the history before the trigger
+  has had time to fill (`AutoGivesUp()`, at most 1 s); at the factory 6 divisions that is the OEM `ScrnF`.
 - Default speaker volume 10%. Migration uses an `APP_VER` byte in the PRM so calibration is preserved
   (no `PARAM_VER` bump).
 - **10x probe attenuation** (OEM V1.26/V1.27 changelog): the per-channel coupling item (`CPA`/`CPB`)

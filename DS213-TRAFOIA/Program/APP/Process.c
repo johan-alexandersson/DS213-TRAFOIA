@@ -17,6 +17,8 @@ u16  RmsA, RmsB, MaxA, MaxB, MinA, MinB;
 u16  AvgAB[2];                 // project: average level of A and B, kept with the capture
 u32  CapSeq;                   // project: captures completed
 static u8 TrackFull;           // project: WaveFormExtract() filled the whole trace
+extern vu32 MsTick, ArmedAt;   // project: Sys.c
+extern const u32 TDIV_NS[];    // project: Decode.c, time/div in ns
 u16  MeasT[4][6];
 
 /*******************************************************************************
@@ -116,6 +118,32 @@ static void CaptureDone(void)
     if(Menu[SYN].Val == SLOW) TrackClr();             // ��ʾ������������ι켣
 }
 /*******************************************************************************
+  project: may Auto draw without a trigger yet? The factory did so at the first
+  ScrnF, which comes one screen after arming. Further back than its 6 divisions
+  of history, a trigger can only come once that history has filled, so wait for
+  it plus one screen; at most 1 s, so slow time/div still draws.
+*******************************************************************************/
+static u8 AutoGivesUp(void)
+{
+  u32 T0 = Menu[T_0].Val, ts = Menu[TIM].Val;
+  if(!ScrnF) return 0;
+  if(T0 <= 6) return 1;
+  u64 us = (u64)(T0 + 12) * TDIV_NS[ts] * 1024 / BASE_KP1[ts] / 1000;
+  u32 ms = us > 1000000 ? 1000 : us / 1000 + 1;
+  return MsTick - ArmedAt >= ms;
+}
+/*******************************************************************************
+  project: may the view be read yet? Near the trigger, as the factory did: the
+  read waits for the sampler. Further out it would run ahead of the sampler into
+  the previous pass round the buffer, a picture with no trigger in it, so wait
+  until the record is full (as Decode.c does).
+*******************************************************************************/
+static u8 ViewSampled(u32 ViewPosi, u32 Status)
+{
+  u32 Pre = (30*Menu[T_0].Val+1)*BASE_KP1[Menu[TIM].Val]/1024; // samples before the trigger
+  return ViewPosi <= Pre || (Status & FULL);         // starts at the trigger or before
+}
+/*******************************************************************************
   ��ʾͬ������
 *******************************************************************************/
 void DispSync(void)
@@ -129,19 +157,23 @@ void DispSync(void)
   u32 Status = FPGA_CtrlRW(CH_A, SMPL_ST) | FPGA_CtrlRW(CH_B, SMPL_ST);
   if(Status & TRIGG) Trigg = 1;
   if(Status & SCRNF) ScrnF = 1;
+  u8 Ready = Trigg && ViewSampled(ViewPosi, Status);  // project
   
   u8 Run = Menu[RUN].Val != HOLD; TrackFull = 0;      // project: SNGL sets HOLD below
+  u8 Shown = 1;                                       // project: this capture is being read out
   switch(Menu[SYN].Val){
     case AUTO:                                        // AUTO Mode 
-      if(Trigg || ScrnF) WaveFormExtract(ViewPosi);   // ��ָ������λ�ÿ�ʼ��ȡ
+      Shown = Ready || (!Trigg && AutoGivesUp());     // project: was Trigg || ScrnF
+      if(Shown) WaveFormExtract(ViewPosi);            // ��ָ������λ�ÿ�ʼ��ȡ
     break;
     case NORM:                                        // NORM Mode 
-        if(Trigg) WaveFormExtract(ViewPosi);          // ��ָ������λ�ÿ�ʼ��ȡ
+        Shown = Ready;                                // project
+        if(Ready) WaveFormExtract(ViewPosi);          // ��ָ������λ�ÿ�ʼ��ȡ
     break;
     case SNGL:                                        // SNGL Mode 
-      if(Trigg){
+      if(Ready){                                      // project: was Trigg
         WaveFormExtract(ViewPosi);                    // ��ָ������λ�ÿ�ʼ��ȡ
-        if(ScrnF){
+        if(ScrnF && (TrackFull || (Status & FULL))){  // project: only once the view is read
           Menu[RUN].Val  = HOLD;                      // ȡ��һ������ͣ
           Menu[RUN].Flg |= UPDT;                      // ˢ����ʾ��ͣ��־
         }
@@ -152,11 +184,17 @@ void DispSync(void)
     break;
   }
   if(ScrnF && TrackFull && Run) CapSeq++;             // project: a new capture is complete
-  u8 Early = ScrnF && Menu[SYN].Val != SLOW;          // project: sample during the redraw (SLOW clears the trace)
+  /* project: ScrnF only says one screen past the start is sampled. Re-arm once the
+     view, which can lie far from the trigger, has been read whole (or the buffer is
+     full), and not before a capture is shown at all: re-arming then would throw the
+     pre-trigger history away before a trigger far back could come. */
+  u8 Slow = Menu[SYN].Val == SLOW;
+  u8 Done = ScrnF && (Slow || (Shown && (TrackFull || (Status & FULL))));
+  u8 Early = Done && !Slow;                           // project: sample during the redraw (SLOW clears the trace)
   if(Early) CaptureDone();
   SerialStream();                                     // project: send the capture before drawing it
   DisplayWaveForm();                                  // ��ʾ��ȡ�Ĳ���
-  if(ScrnF && !Early) CaptureDone();
+  if(Done && !Early) CaptureDone();
 }
 /*******************************************************************************
   ��ʾ������ȡ���ֵ
